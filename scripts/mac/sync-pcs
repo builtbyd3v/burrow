@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# sync-pcs: make Dev and MiniDev (WSL2) match this Mac's Claude setup.
+# Pushes a vault snapshot (global CLAUDE.md, pointer docs, taste note,
+# skills), the proof-gate and context-check hooks and shadcn MCP (for Claude
+# Code and Antigravity). Also syncs Claude settings (model, advisor, attribution),
+# the context7 MCP, the Burrow MCP (token read on each PC from
+# ~/.config/burrow/mcp-token, never staged), Codex model + AGENTS.md, and brings claude/codex/agy/opencode
+# up to the Mac's version (never down).
+# Usage: sync-pcs [dev] [minidev]   (default: both)
+# Auto mode (launchd, com.burrow.sync-pcs): PCs that are off are skipped, and a PC
+# whose last applied snapshot matches is skipped too (re-applied at least daily).
+# SYNC_FORCE=1 re-applies regardless.
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+export PATH="$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+LOCK="${TMPDIR:-/tmp}/sync-pcs.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  # A killed run leaves its lock behind; reclaim it when the owner is gone.
+  if kill -0 "$(cat "$LOCK/pid" 2>/dev/null || echo 0)" 2>/dev/null; then echo "sync-pcs already running"; exit 0; fi
+fi
+echo $$ > "$LOCK/pid"
+CACHE="$HOME/.cache/sync-pcs"; mkdir -p "$CACHE"
+echo "--- sync-pcs $(date '+%F %T')"
+opencode-plugin-links || echo "WARN opencode-plugin-links failed"  # Mac-local: opencode follows Claude plugin updates
+
+VAULT="${BURROW_VAULT_DIR:-$HOME/vault}"
+CLAUDE_DIR="$VAULT/Claude"
+EXCLUDE_FILE="$HOME/.claude/skills-exclude"
+DEV_LAN_IP="${BURROW_DEV_LAN_IP:-192.168.1.20}"
+MINIDEV_LAN_IP="${BURROW_MINIDEV_LAN_IP:-192.168.1.10}"
+DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+TARGETS=("$@"); [ ${#TARGETS[@]} -eq 0 ] && TARGETS=(dev minidev)
+
+pick_host() {  # $1 = dev|minidev -> ssh alias (LAN first, Tailscale fallback)
+  case "$1" in
+    dev) ip="$DEV_LAN_IP"; lan=mainpc; ts=mainpc-ts ;;
+    minidev) ip="$MINIDEV_LAN_IP"; lan=minidev; ts=minidev-ts ;;
+    *) echo "unknown target: $1" >&2; return 1 ;;
+  esac
+  if nc -z -G 1 "$ip" 22 >/dev/null 2>&1; then echo "$lan"; else echo "$ts"; fi
+}
+
+# Keepalives drop a dead link in ~60s; `timeout` caps a live link whose remote side hangs.
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+online() { timeout 20 ssh "${SSH_OPTS[@]}" "$1" exit </dev/null >/dev/null 2>&1; }
+dev_coding_mode() {
+  nc -z -G 2 "$DEV_LAN_IP" 2222 >/dev/null 2>&1 || nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1
+}
+ONLINE=()
+for t in "${TARGETS[@]}"; do
+  if [ "$t" = "dev" ] && ! dev_coding_mode; then
+    echo "skip dev: offline or Gaming Mode (:2222 closed)"
+    continue
+  fi
+  if online "$(pick_host "$t")"; then ONLINE+=("$t"); else echo "skip $t: offline"; fi
+done
+TARGETS=("${ONLINE[@]+"${ONLINE[@]}"}")
+[ ${#TARGETS[@]} -eq 0 ] && { echo "no PC online"; rm -rf "$LOCK"; exit 0; }
+
+wsl_run() {  # $1 = ssh alias, $2 = bash script text; stdin passes through
+  local b64; b64="$(printf '%s' "$2" | base64 | tr -d '\n')"
+  timeout "${SYNC_STEP_TIMEOUT:-1200}" ssh "${SSH_OPTS[@]}" "$1" \
+    "wsl -d Ubuntu-24.04 -- bash -lc \"echo ${b64} | base64 -d > /tmp/sync_pcs.sh && bash /tmp/sync_pcs.sh && rm -f /tmp/sync_pcs.sh\""
+}
+
+# 2. Stage the snapshot.
+STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE" "$LOCK"' EXIT
+mkdir -p "$STAGE/docs" "$STAGE/Skills" "$STAGE/hooks" "$STAGE/extra"
+# Settings, Codex config, and CLI versions from this Mac.
+jq '{model, advisorModel, attribution, agentPushNotifEnabled} | with_entries(select(.value != null))' \
+  "$HOME/.claude/settings.json" > "$STAGE/extra/claude-settings.json"
+cp "$HOME/.codex/AGENTS.md" "$STAGE/extra/codex-AGENTS.md"
+sed -nE '/^\[/q;/^(model|model_reasoning_effort) *=/p' "$HOME/.codex/config.toml" > "$STAGE/extra/codex-keys.toml"
+for c in claude codex agy opencode; do
+  printf '%s %s\n' "$c" "$($c --version 2>/dev/null </dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+done > "$STAGE/extra/versions"
+for f in default-CLAUDE.md home-cloud.md outgoing-text.md design-taste-preferences.md relink-agent-skills.sh; do
+  [ -f "$CLAUDE_DIR/$f" ] && cp "$CLAUDE_DIR/$f" "$STAGE/docs/$f"
+done
+[ -f "$EXCLUDE_FILE" ] && cp "$EXCLUDE_FILE" "$STAGE/docs/skills-exclude"
+for d in "$CLAUDE_DIR/Skills"/*/; do
+  # All vault skills go to ~/.agents/skills (Codex reads it, as on the Mac);
+  # relink-agent-skills.sh applies skills-exclude when it bridges them into Claude.
+  name="$(basename "$d")"
+  cp -R "$d" "$STAGE/Skills/$name"
+done
+cp "$HOME/.claude/hooks/proof-gate.py" "$HOME/.claude/hooks/context-check.py" "$HOME/.claude/hooks/agy-setup.sh" "$HOME/.claude/hooks/burrow-mcp-setup.sh" "$STAGE/hooks/"
+echo "Staged $(ls "$STAGE/Skills" | wc -l | tr -d ' ') skills, docs, hooks."
+
+# 3. Apply on each PC.
+REMOTE='set -euo pipefail
+DEST="$HOME/.vault-sync"
+rm -rf "$DEST"; mkdir -p "$DEST"; tar -C "$DEST" -xzf -
+mkdir -p "$HOME/.agents" "$HOME/.claude/hooks" "$HOME/.gemini/config"
+
+# Rules and docs. rm first: on Dev these were symlinks into the Drive folder.
+rm -f "$HOME/.claude/CLAUDE.md"; cp "$DEST/docs/default-CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+rm -rf "$HOME/.claude/vault"; mkdir -p "$HOME/.claude/vault"
+cp -R "$DEST/docs/." "$HOME/.claude/vault/"
+rm -f "$HOME/.claude/second-brain.md"  # second brain removed 2026-12-01
+for f in home-cloud.md outgoing-text.md skills-exclude; do
+  [ -f "$DEST/docs/$f" ] || continue
+  rm -f "$HOME/.claude/$f"; cp "$DEST/docs/$f" "$HOME/.claude/$f"
+done
+
+# Skills for Claude Code, Antigravity, and t3code providers.
+rm -rf "$HOME/.agents/skills"; ln -s "$DEST/Skills" "$HOME/.agents/skills"
+ln -sfn "$HOME/.claude/CLAUDE.md" "$HOME/.gemini/config/AGENTS.md"
+rm -rf "$HOME/.claude/skills" "$HOME/.gemini/config/skills"
+bash "$DEST/docs/relink-agent-skills.sh" >/dev/null
+for cfg in "$HOME"/.t3/userdata/providers/antigravity/*/config; do
+  [ -d "$cfg" ] || continue
+  ln -sfn "$HOME/.gemini/config/AGENTS.md" "$cfg/AGENTS.md"
+  if [ ! -L "$cfg/skills" ]; then rm -rf "$cfg/skills"; ln -s "$HOME/.gemini/config/skills" "$cfg/skills"; fi
+done
+
+# Hooks: copy scripts, merge settings entries once.
+cp "$DEST/hooks/"* "$HOME/.claude/hooks/"; chmod +x "$HOME/.claude/hooks/"*.py "$HOME/.claude/hooks/"*.sh
+S="$HOME/.claude/settings.json"; [ -f "$S" ] || echo "{}" > "$S"
+[ -f "$S.bak-pre-sync" ] || cp "$S" "$S.bak-pre-sync"
+add_hook() {  # event, command, timeout
+  jq -e --arg c "$2" "[.hooks.$1[]?.hooks[]?.command] | index(\$c)" "$S" >/dev/null 2>&1 && return 0
+  jq --arg c "$2" --argjson t "$3" ".hooks.$1 = ((.hooks.$1 // []) + [{hooks:[{type:\"command\",command:\$c,timeout:\$t}]}])" "$S" > "$S.tmp" && mv "$S.tmp" "$S"
+}
+add_hook Stop "python3 ~/.claude/hooks/proof-gate.py" 600
+add_hook SessionStart "python3 ~/.claude/hooks/context-check.py" 15
+add_hook SessionStart "python3 ~/.claude/hooks/proof-gate.py --baseline" 30
+
+# Same hooks and shadcn MCP for Antigravity (agy CLI and t3code provider dirs).
+bash "$HOME/.claude/hooks/agy-setup.sh" >/dev/null
+
+# shadcn MCP (user scope, idempotent). modern-web-guidance was dropped 2026-12-01.
+claude mcp get shadcn >/dev/null 2>&1 || claude mcp add --scope user shadcn -- npx shadcn@latest mcp >/dev/null
+if [ -x "$HOME/.local/bin/aside" ]; then  # Aside browser MCPs, only on PCs with the aside CLI
+  claude mcp get aside >/dev/null 2>&1 || claude mcp add --scope user aside -- "$HOME/.local/bin/aside" mcp >/dev/null
+fi
+if claude plugin list 2>/dev/null | grep -q "modern-web-guidance@"; then claude plugin uninstall modern-web-guidance@claude-plugins-official >/dev/null 2>&1 || true; fi
+
+# Claude settings from the Mac (model, advisor, attribution) and the context7 MCP.
+jq -s ".[0] * .[1]" "$S" "$DEST/extra/claude-settings.json" > "$S.tmp" && mv "$S.tmp" "$S"
+claude mcp get context7 >/dev/null 2>&1 || claude mcp add --scope user --transport http context7 https://mcp.context7.com/mcp >/dev/null
+
+# Codex: global AGENTS.md and the model keys; the rest of config.toml stays.
+mkdir -p "$HOME/.codex"; cp "$DEST/extra/codex-AGENTS.md" "$HOME/.codex/AGENTS.md"
+touch "$HOME/.codex/config.toml"
+python3 - "$HOME/.codex/config.toml" "$DEST/extra/codex-keys.toml" <<PY
+import sys
+c, k = sys.argv[1], sys.argv[2]
+keys = [l for l in open(k).read().splitlines() if l.strip()]
+names = {l.split("=")[0].strip() for l in keys}
+lines = open(c).read().splitlines()
+i = next((n for n, l in enumerate(lines) if l.startswith("[")), len(lines))
+head = [l for l in lines[:i] if l.strip() and not ("=" in l and l.split("=")[0].strip() in names)]
+tail = lines[i:]
+open(c, "w").write("\n".join(keys + head + ([""] if tail else []) + tail) + "\n")
+PY
+
+# Burrow MCP for Claude Code, Codex, and Antigravity (after agy-setup; no-op without the token file).
+bash "$HOME/.claude/hooks/burrow-mcp-setup.sh" || true
+
+# CLIs: update to the Mac version when this PC is older (never downgrade).
+while read -r c v; do
+  cur=$($c --version 2>/dev/null </dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)
+  [ -n "$v" ] && [ -n "$cur" ] && [ "$cur" != "$v" ] || continue
+  [ "$(printf "%s\n%s\n" "$cur" "$v" | sort -V | tail -1)" = "$v" ] || continue
+  case "$c" in
+    opencode) timeout 300 opencode upgrade "$v" ;;
+    *) timeout 300 "$c" update ;;
+  esac </dev/null >/dev/null 2>&1 || true
+  hash -r; new=$($c --version 2>/dev/null </dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)
+  [ "$new" != "$cur" ] && echo "updated $c $cur -> $new" || echo "update $c FAILED (still $cur, Mac has $v)"
+done < "$DEST/extra/versions"
+
+ver() { "$1" --version 2>/dev/null </dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true; }
+echo "EXTRA model=$(jq -r .model "$S") advisor=$(jq -r .advisorModel "$S") commit_attr=\"$(jq -r .attribution.commit "$S")\" context7=$(claude mcp get context7 2>/dev/null | grep -c Connected) codex_model=$(grep -c "^model = " "$HOME/.codex/config.toml") claude=$(ver claude) codex=$(ver codex) agy=$(ver agy) opencode=$(ver opencode)"
+echo "SYNC_OK host=$(hostname) claude_md=$(sha256sum "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l) gemini_skills=$(ls "$HOME/.gemini/config/skills" 2>/dev/null | wc -l) hooks=$(jq "[.hooks.Stop[]?.hooks[]?.command, .hooks.SessionStart[]?.hooks[]?.command] | map(select(test(\"proof-gate|context-check\"))) | length" "$S") shadcn=$(claude mcp get shadcn 2>/dev/null | grep -cE "Connected|Not checked") burrow=$(claude mcp get burrow 2>/dev/null | grep -c Connected) mwg=$(claude plugin list 2>/dev/null | grep -c modern-web-guidance@) agy_dirs=$(for c in "$HOME/.gemini/config" "$HOME"/.t3/userdata/providers/antigravity/*/config; do [ -f "$c/hooks.json" ] && jq -e ".\"dev-proof\"" "$c/hooks.json" >/dev/null && jq -e ".mcpServers.shadcn" "$c/mcp_config.json" >/dev/null && echo x; done | wc -l)"'
+
+(cd "$STAGE" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256) > "$CACHE/last.list"
+HASH="$(shasum -a 256 < "$CACHE/last.list" | cut -c1-16)"
+for t in "${TARGETS[@]}"; do
+  host="$(pick_host "$t")"
+  hf="$CACHE/$t.hash"
+  if [ -z "${SYNC_FORCE:-}" ] && [ "$(cat "$hf" 2>/dev/null)" = "$HASH" ] && [ -n "$(find "$hf" -mtime -1 2>/dev/null)" ]; then
+    echo "$t: up to date ($HASH)"; continue
+  fi
+  echo "== $t via $host"
+  if COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -czf - . | wsl_run "$host" "$REMOTE"; then
+    echo "$HASH" > "$hf"
+  else
+    echo "$t: sync FAILED"
+  fi
+done
+echo "Mac: claude_md=$(shasum -a 256 "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l | tr -d ' ')"

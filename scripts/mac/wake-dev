@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+
+usage() {
+  cat <<'USAGE'
+Usage: wake-dev [--dry-run] [--no-wait]
+
+Wakes the Dev PC with a Wake-on-LAN magic packet sent from MiniDev
+(via minidev-docker, works on home LAN and over Tailscale), then waits up to 90s
+for Dev's Windows SSH (mainpc-ts). Never touches Dev's WSL2.
+
+  --dry-run   Print what would run, send nothing
+  --no-wait   Send the packet and exit
+USAGE
+}
+
+DRY=0 WAIT=1
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --no-wait) WAIT=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $a" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+CMD="~/cloud/scripts/wake-dev.sh"
+
+if (( DRY )); then
+  echo "[dry-run] ssh minidev-docker $CMD --dry-run"
+  (( WAIT )) && echo "[dry-run] then poll 'ssh mainpc-ts \"echo ok\"' every 3s for up to 90s"
+  exit 0
+fi
+
+echo "Sending WoL for Dev from MiniDev Windows NIC..."
+ssh -o BatchMode=yes minidev-docker "$CMD"
+(( WAIT )) || exit 0
+
+echo "Waiting up to 90s for Dev (mainpc-ts)..."
+SECONDS=0
+while (( SECONDS < 90 )); do
+  if ssh -o BatchMode=yes -o ConnectTimeout=2 mainpc-ts "echo ok" >/dev/null 2>&1; then
+    echo "Dev is up (Windows SSH reachable)."
+    if nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
+      echo "WSL2 :2222 is up: Coding Mode, 'docker --context dev' works."
+    else
+      echo "WSL2 :2222 is closed: Gaming Mode or WSL2 not started yet. Leave it alone."
+    fi
+    exit 0
+  fi
+  sleep 3
+done
+echo "Dev not reachable after 90s. Check BIOS WoL / power state." >&2
+exit 1

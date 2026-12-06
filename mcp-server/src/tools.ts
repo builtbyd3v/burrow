@@ -1,0 +1,171 @@
+// The allowlisted Burrow tools. Each one runs a fixed binary with validated args (execFile, no shell),
+// the same scripts and docker calls the Control Center API routes use.
+
+export const CLOUD = process.env.BURROW_CLOUD_DIR || `${process.env.HOME || "/opt/burrow"}/cloud`;
+export const SCRIPTS = `${CLOUD}/scripts`;
+export const BACKUP_LOG = `${CLOUD}/logs/backup.log`;
+const DEV = process.env.BURROW_DEV_HOST || "dev.tailnet.ts.net";
+export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
+const ZONE = process.env.BURROW_DOMAIN || "example.com";
+// cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
+const RESERVED = ["n8n", "demo", "www", "mcp"];
+// Non-critical containers: never Coolify core, Postgres, or anything outside Docker (t3code is a systemd unit).
+export const RESTARTABLE = ["home-n8n", "home-redis", "home-s3", "home-mailpit", "home-ollama", "home-litellm", "browserless", "searxng", "webtop"];
+const LOGGABLE = [...RESTARTABLE, "home-postgres", "coolify", "coolify-proxy"];
+const MAX_LOG_LINES = 200;
+
+export type RunResult = { ok: boolean; exitCode: number; output: string };
+export type Deps = {
+  exec: (file: string, args: string[], timeoutMs: number) => Promise<RunResult>;
+  probe: (host: string, port: number) => Promise<boolean>;
+  readText: (path: string) => Promise<string>;
+};
+type Args = Record<string, unknown>;
+type Tool = { name: string; description: string; inputSchema: object; run: (a: Args, d: Deps) => Promise<RunResult> };
+
+export class InputError extends Error {}
+
+function oneOf<T extends string>(a: Args, key: string, allowed: readonly T[]): T {
+  const v = a[key];
+  if (typeof v === "string" && (allowed as readonly string[]).includes(v)) return v as T;
+  throw new InputError(`${key} must be one of: ${allowed.join(", ")}`);
+}
+
+function text(a: Args, key: string, re: RegExp, hint: string, fallback?: string): string {
+  const v = a[key] ?? fallback;
+  if (typeof v === "string" && re.test(v)) return v;
+  throw new InputError(`${key}: ${hint}`);
+}
+
+const ok = (output: string): RunResult => ({ ok: true, exitCode: 0, output });
+const enumSchema = (key: string, values: readonly string[], extra: object = {}) => ({
+  type: "object",
+  properties: { [key]: { type: "string", enum: values }, ...extra },
+  required: [key],
+  additionalProperties: false,
+});
+
+function parse(s: string): unknown {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s;
+  }
+}
+
+async function dockerPs(d: Deps) {
+  const r = await d.exec("docker", ["ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"], 10_000);
+  if (!r.ok) return r.output;
+  return r.output
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => {
+      const [name, state, status] = l.split("\t");
+      return { name, state, status };
+    });
+}
+
+export const TOOLS: Tool[] = [
+  {
+    name: "burrow_status",
+    description:
+      "Read-only live status: MiniDev host metrics and Apollo, Dev state (offline | gaming = Windows :22 only | coding = WSL2 :2222 open) and Dev Apollo, plus every Docker container on MiniDev.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    async run(_a, d) {
+      const [host, dev, devApollo, miniApollo, containers] = await Promise.all([
+        d.exec(`${SCRIPTS}/host-metrics.sh`, [], 15_000),
+        d.exec(`${SCRIPTS}/dev-status.sh`, [], 10_000),
+        d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000),
+        d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000),
+        dockerPs(d),
+      ]);
+      const status = {
+        minidev: { host: host.ok ? parse(host.output) : null, apollo: miniApollo.output || "stopped" },
+        dev: { ...(dev.ok ? (parse(dev.output) as object) : { state: "unknown" }), apollo: devApollo.output || "offline" },
+        containers,
+      };
+      return ok(JSON.stringify(status, null, 2));
+    },
+  },
+  {
+    name: "wake_dev",
+    description: "Send Wake-on-LAN to Dev from MiniDev. Dev boots to Windows; check burrow_status after about 90 s.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: (_a, d) => d.exec(`${SCRIPTS}/wake-dev.sh`, [], 30_000),
+  },
+  {
+    name: "dev_mode",
+    description:
+      "Switch Dev between Gaming Mode (shuts down WSL2: Docker, builds and agents on Dev stop) and Coding Mode (starts WSL2). Needs Dev awake (Windows SSH :22).",
+    inputSchema: enumSchema("mode", ["gaming", "coding"]),
+    run: (a, d) => d.exec(`${SCRIPTS}/dev-mode.sh`, [oneOf(a, "mode", ["gaming", "coding"] as const)], 180_000),
+  },
+  {
+    name: "dev_apollo",
+    description: "Status, start or stop ApolloService (the Moonlight host) on Dev. Start/stop need Dev awake.",
+    inputSchema: enumSchema("action", ["status", "start", "stop"]),
+    run(a, d) {
+      const action = oneOf(a, "action", ["status", "start", "stop"] as const);
+      return d.exec(`${SCRIPTS}/dev-apollo.sh`, [action], action === "status" ? 6_000 : 60_000);
+    },
+  },
+  {
+    name: "deploy_repo",
+    description: `Coolify deploys: list apps, check readiness, or deploy a ${OWNER} GitHub repo to https://<subdomain>.${ZONE}. Same subdomain again redeploys.`,
+    inputSchema: enumSchema("action", ["list", "check", "deploy"], {
+      repo: { type: "string", description: `Repo name under ${OWNER} (e.g. "my-app" or "${OWNER}/my-app"). Deploy only.` },
+      subdomain: { type: "string", description: "DNS label: lowercase letters, digits, inner dashes. Deploy only." },
+      branch: { type: "string", description: "Default main." },
+      port: { type: "integer", minimum: 1, maximum: 65535, description: "Port the app listens on. Default 3000." },
+    }),
+    run(a, d) {
+      const action = oneOf(a, "action", ["list", "check", "deploy"] as const);
+      if (action !== "deploy") return d.exec(`${SCRIPTS}/deploy-repo.sh`, [`--${action}`], 60_000);
+      const name = text(a, "repo", new RegExp(`^(${OWNER}/)?[A-Za-z0-9_.-]{1,100}$`), `a repo under ${OWNER}`).replace(`${OWNER}/`, "");
+      if (/^\.+$/.test(name)) throw new InputError(`repo: a repo under ${OWNER}`);
+      const sub = text(a, "subdomain", /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, "lowercase letters, digits, inner dashes");
+      if (RESERVED.includes(sub)) throw new InputError(`subdomain: ${sub}.${ZONE} is reserved by the tunnel`);
+      const branch = text(a, "branch", /^[\w./-]{1,100}$/, "letters, digits, . _ / -", "main");
+      if (branch.startsWith("-") || branch.includes("..")) throw new InputError("branch: invalid");
+      const port = a.port ?? 3000;
+      if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535) throw new InputError("port: integer 1-65535");
+      return d.exec(`${SCRIPTS}/deploy-repo.sh`, [`${OWNER}/${name}`, sub, "--branch", branch, "--port", String(port)], 180_000);
+    },
+  },
+  {
+    name: "containers",
+    description: `MiniDev Docker: list all containers, tail logs (max ${MAX_LOG_LINES} lines), or restart a non-critical one (${RESTARTABLE.join(", ")}).`,
+    inputSchema: enumSchema("action", ["list", "logs", "restart"], {
+      name: { type: "string", description: "Container name (logs, restart)." },
+      lines: { type: "integer", minimum: 1, maximum: MAX_LOG_LINES, description: "Log lines, default 80." },
+    }),
+    async run(a, d) {
+      const action = oneOf(a, "action", ["list", "logs", "restart"] as const);
+      if (action === "list") return ok(JSON.stringify(await dockerPs(d), null, 2));
+      if (action === "restart") return d.exec("docker", ["restart", oneOf(a, "name", RESTARTABLE)], 60_000);
+      const name = oneOf(a, "name", LOGGABLE);
+      const lines = a.lines ?? 80;
+      if (!Number.isInteger(lines) || (lines as number) < 1) throw new InputError("lines: positive integer");
+      const r = await d.exec("docker", ["logs", "--tail", String(Math.min(lines as number, MAX_LOG_LINES)), name], 10_000);
+      return { ...r, output: r.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "") };
+    },
+  },
+  {
+    name: "backup",
+    description: "MiniDev restic backup to Dev D:. status = last backup log lines. run = start a backup in the background (needs Dev in Coding Mode, :2222 open).",
+    inputSchema: enumSchema("action", ["status", "run"]),
+    async run(a, d) {
+      const action = oneOf(a, "action", ["status", "run"] as const);
+      if (action === "status") {
+        const log = await d.readText(BACKUP_LOG).catch(() => "");
+        return ok(log.trimEnd().split("\n").slice(-5).join("\n") || "No backups logged yet.");
+      }
+      // Guardrail: SFTP to Dev D: needs WSL2. Gaming Mode or off = :2222 closed, so refuse instead of waking anything.
+      if (!(await d.probe(DEV, 2222))) return { ok: false, exitCode: 2, output: "Dev :2222 is closed (off or Gaming Mode). Switch Dev to Coding Mode first." };
+      // Own transient unit: outside this service's cgroup and MemoryMax, survives a burrow-mcp restart,
+      // and a second run fails fast while the first one is still going.
+      const r = await d.exec("systemd-run", ["--user", "--unit=burrow-backup", "--collect", "--quiet", `${SCRIPTS}/backup-minidev.sh`], 10_000);
+      return r.ok ? ok("Backup started as burrow-backup.service. Check progress with backup status in a few minutes.") : r;
+    },
+  },
+];

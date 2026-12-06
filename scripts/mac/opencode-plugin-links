@@ -1,0 +1,8 @@
+#!/bin/bash
+# Point opencode at the newest cached Claude plugin versions (paths change on plugin update).
+set -eu
+C="$HOME/.claude/plugins/cache"; S="$HOME/.config/opencode/skills"
+latest() { ls -d "$1"/*/ 2>/dev/null | sort -V | tail -1 | sed 's:/$::'; }
+mwg=$(latest "$C/claude-plugins-official/modern-web-guidance")
+[ -n "$mwg" ] && for s in modern-web-guidance chrome-extensions; do ln -sfn "$mwg/skills/$s" "$S/$s"; done
+exit 0

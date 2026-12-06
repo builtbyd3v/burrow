@@ -1,0 +1,43 @@
+# Batch 2 sandboxes. Tailscale/LAN only: never route these through cloudflared.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    ports: ["8888:8080"]
+    volumes: ["./searxng:/etc/searxng:rw"]
+    environment: ["SEARXNG_BASE_URL=http://${BURROW_MINIDEV_HOST:-minidev.tailnet.ts.net}:8888/"]
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+
+  browserless:
+    image: ghcr.io/browserless/chromium:latest
+    container_name: browserless
+    restart: unless-stopped
+    ports: ["3010:3000"]
+    shm_size: "2g"
+    environment: ["CONCURRENT=3", "QUEUED=5", "TIMEOUT=60000"]
+    mem_limit: 2560m
+    cpus: 2.0
+    logging: *logging
+
+  webtop:
+    image: lscr.io/linuxserver/webtop:ubuntu-xfce
+    container_name: webtop
+    restart: "no"
+    profiles: ["on-demand"]
+    ports: ["3020:3000"]
+    shm_size: "1g"
+    environment: ["PUID=1000", "PGID=1000", "TZ=America/New_York"]
+    volumes: ["webtop_config:/config"]
+    mem_limit: 2048m
+    cpus: 2.0
+    logging: *logging
+
+volumes:
+  webtop_config:

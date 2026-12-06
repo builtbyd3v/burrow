@@ -1,0 +1,13 @@
+{
+  "name": "burrow-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bearer-token MCP server for Burrow on Tailscale and Cloudflare Tunnel (Streamable HTTP, zero dependencies).",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "../control-center/node_modules/.bin/tsc -p .",
+    "test": "node --test test/mcp.test.ts"
+  }
+}

@@ -1,0 +1,9 @@
+use_default_settings: true
+server:
+  secret_key: "REPLACE_WITH_64_HEX_SECRET"
+  limiter: false
+  image_proxy: false
+search:
+  formats:
+    - html
+    - json

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Zero-dependency pre-commit checks. Enable once per clone:
+#   git config core.hooksPath .githooks
+# Checks run against the working tree for the staged paths. Skip with --no-verify.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+staged=()
+while IFS= read -r -d '' f; do staged+=("$f"); done \
+  < <(git diff --cached --name-only --diff-filter=ACMR -z)
+[ ${#staged[@]} -eq 0 ] && exit 0
+
+fail=0
+cc=0
+mcp=0
+
+for f in "${staged[@]}"; do
+  base=${f##*/}
+  case "$base" in
+    *.example | *.sample) ;;
+    .env | .env.*)
+      echo "pre-commit: refusing to commit env file: $f" >&2
+      fail=1
+      ;;
+  esac
+  case "$f" in
+    control-center/*) cc=1 ;;
+    mcp-server/*) mcp=1 ;;
+  esac
+  if [ -f "$f" ] && head -n1 "$f" | grep -qE '^#!.*\b(ba)?sh\b'; then
+    bash -n "$f" || { echo "pre-commit: bash -n failed: $f" >&2; fail=1; }
+  fi
+done
+[ $fail -ne 0 ] && exit 1
+
+run() {
+  echo "pre-commit: $*" >&2
+  "$@" >/dev/null 2>&1 && return 0
+  echo "pre-commit: FAILED: $* (rerun it to see output)" >&2
+  return 1
+}
+
+if [ $cc -eq 1 ] || [ $mcp -eq 1 ]; then
+  if [ ! -d control-center/node_modules ]; then
+    echo "pre-commit: run 'npm ci' in control-center/ first" >&2
+    exit 1
+  fi
+fi
+if [ $cc -eq 1 ]; then
+  (cd control-center && run npm run typecheck && run npx eslint app lib && run npm test) || fail=1
+fi
+if [ $mcp -eq 1 ]; then
+  (cd mcp-server && run npm run typecheck && run npm test) || fail=1
+fi
+exit $fail

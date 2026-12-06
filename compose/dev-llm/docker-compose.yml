@@ -1,0 +1,25 @@
+# Dev WSL2: OpenAI-compatible llama.cpp GPU inference server (CUDA 12), Coding Mode only.
+# Set DEV_TAILSCALE_IP, LLM_MODEL_DIR, LLM_MODEL_FILE, and LLM_MODEL_ALIAS in .env before running `docker compose up -d`.
+# Defaults kept on purpose: --fit on (auto-places MoE layers with ~1 GiB VRAM headroom) and --lazy-mode auto
+# (streams cold tables from NVMe on demand).
+name: dev-llm
+services:
+  dev-llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda   # CUDA 12; avoids server-cuda13 sm_89 mmq regression
+    container_name: dev-llm
+    restart: unless-stopped   # Coding Mode boots WSL2 -> Docker -> this; Gaming Mode's wsl --shutdown stops it
+    network_mode: host        # binds the Tailscale IP only (mirrored networking); LAN gets nothing
+    volumes: ["${LLM_MODEL_DIR:-./models}:/models:ro"]
+    command: >
+      -m /models/${LLM_MODEL_FILE:-model.gguf} --alias ${LLM_MODEL_ALIAS:-local-llm}
+      --host ${DEV_TAILSCALE_IP:?Set DEV_TAILSCALE_IP} --port 8081
+      -c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048
+    healthcheck:   # image default probes localhost:8080, which this bind never serves
+      test: ["CMD", "curl", "-fs", "http://${DEV_TAILSCALE_IP:?}:8081/health"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

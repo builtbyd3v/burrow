@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# build-burrow-app: compile apps/burrow-macos into /Applications/Burrow.app (ad-hoc signed) and register burrow://.
+# Usage: build-burrow-app [--out DIR]   (default DIR: /Applications)
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/../../apps/burrow-macos" && pwd)"
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+BUNDLE_ID="${BURROW_BUNDLE_ID:-com.burrow.app}"
+OUT=/Applications
+[[ ${1:-} == --out ]] && OUT=$2
+APP="$OUT/Burrow.app"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/Burrow.app/Contents/MacOS" "$TMP/Burrow.app/Contents/Resources"
+swiftc -O -o "$TMP/Burrow.app/Contents/MacOS/Burrow" "$SRC/main.swift"
+cp "$SRC/Info.plist" "$TMP/Burrow.app/Contents/Info.plist"
+if [[ -n ${BURROW_MINIDEV_HOST:-} ]]; then
+  /usr/libexec/PlistBuddy -c "Set :BurrowControlCenterURL https://${BURROW_MINIDEV_HOST}" "$TMP/Burrow.app/Contents/Info.plist"
+fi
+if [[ $BUNDLE_ID != com.burrow.app ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" -c "Set :CFBundleURLTypes:0:CFBundleURLName $BUNDLE_ID" "$TMP/Burrow.app/Contents/Info.plist"
+fi
+swift "$SRC/make-icon.swift" "$TMP/AppIcon.iconset"
+iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/Burrow.app/Contents/Resources/AppIcon.icns"
+codesign --force --sign - "$TMP/Burrow.app"
+
+osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# The old handler app also claims burrow://, so drop it on a real install.
+OLD="/Applications/Burrow Stream.app"
+if [[ $OUT == /Applications && -d $OLD ]]; then "$LSREGISTER" -u "$OLD" || true; rm -rf "$OLD"; fi
+rm -rf "$APP"; cp -R "$TMP/Burrow.app" "$APP"
+"$LSREGISTER" -f "$APP"
+echo "Built $APP"

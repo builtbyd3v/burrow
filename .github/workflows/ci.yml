@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # react-doctor needs the merge base to report only the issues a PR adds.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: control-center/package-lock.json
+
+      - name: Shell syntax
+        # One file per call: `bash -n a b` only parses `a`.
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            head -n1 "$f" | grep -qE '^#!.*\b(ba)?sh\b' || continue
+            bash -n "$f" || { echo "::error file=$f::bash -n failed"; status=1; }
+          done < <(git ls-files -z)
+          exit $status
+
+      - name: control-center install
+        working-directory: control-center
+        run: npm ci
+
+      - name: control-center typecheck
+        working-directory: control-center
+        run: npm run typecheck
+
+      - name: control-center lint
+        working-directory: control-center
+        run: npx eslint app lib
+
+      - name: control-center test
+        working-directory: control-center
+        run: npm test
+
+      - name: control-center build
+        working-directory: control-center
+        run: npm run build
+
+      # mcp-server has no dependencies; it borrows tsc from control-center/node_modules.
+      - name: mcp-server typecheck
+        working-directory: mcp-server
+        run: npm run typecheck
+
+      - name: mcp-server test
+        working-directory: mcp-server
+        run: npm test
+
+      - name: react-doctor (new issues only)
+        if: github.event_name == 'pull_request'
+        working-directory: control-center
+        # Pinned so a new upstream rule cannot fail unrelated PRs. --no-score keeps
+        # results off the react-doctor API; --no-supply-chain skips the Socket.dev lookup.
+        run: >-
+          npx -y react-doctor@0.9.23 . --scope changed --base origin/main
+          --blocking error --no-score --no-supply-chain --yes --no-color

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+MAC="${BURROW_MINIDEV_MAC:-AA:BB:CC:DD:EE:01}"
+DEV_LAN_IP="${BURROW_DEV_LAN_IP:-192.168.1.20}"
+BROADCAST="${BURROW_LAN_BROADCAST:-192.168.1.255}"
+
+usage() {
+  cat <<'USAGE'
+Usage: wake-minidev [--dry-run] [--no-wait]
+
+Wakes MiniDev with a Wake-on-LAN magic packet sent from Dev's
+Windows SSH on :22 (mainpc on LAN, else mainpc-ts). Works in Gaming Mode; never touches WSL2.
+Then waits up to 60s for minidev-docker.
+
+  --dry-run   Print what would run, send nothing
+  --no-wait   Send the packet and exit
+USAGE
+}
+
+DRY=0 WAIT=1
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --no-wait) WAIT=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $a" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+[[ $MAC =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || { echo "wake-minidev: invalid BURROW_MINIDEV_MAC: $MAC" >&2; exit 1; }
+MAC_BYTES="0x${MAC//:/,0x}"
+PS="\$ProgressPreference=\"SilentlyContinue\";\$m=[byte[]]($MAC_BYTES);\$p=[byte[]]((,0xFF*6)+(\$m*16));\$u=New-Object Net.Sockets.UdpClient;\$u.EnableBroadcast=\$true;foreach(\$a in \"$BROADCAST\",\"255.255.255.255\"){[void]\$u.Send(\$p,\$p.Length,\$a,9)};\$u.Close();\"sent \$(\$p.Length) byte magic packet\""
+ENC=$(printf '%s' "$PS" | iconv -t UTF-16LE | base64)
+
+if nc -z -G 1 "$DEV_LAN_IP" 22 >/dev/null 2>&1; then HOST=mainpc; else HOST=mainpc-ts; fi
+
+if (( DRY )); then
+  echo "[dry-run] via $HOST: powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand <base64 of:>"
+  echo "  $PS"
+  (( WAIT )) && echo "[dry-run] then poll 'ssh minidev-docker true' every 3s for up to 60s"
+  exit 0
+fi
+
+if ! ssh -o BatchMode=yes -o ConnectTimeout=3 "$HOST" "echo ok" >/dev/null 2>&1; then
+  cat >&2 <<'MSG'
+Dev is offline or unreachable, so it cannot send the packet.
+Power-cycle MiniDev with its Alexa smart plug: Off, wait 10s, On.
+BIOS "AC BACK = Always On" boots it when power returns.
+MSG
+  exit 1
+fi
+
+echo "Sending WoL for MiniDev from Dev ($HOST)..."
+ssh -o BatchMode=yes "$HOST" "powershell -NoProfile -NonInteractive -InputFormat None -EncodedCommand $ENC"
+(( WAIT )) || exit 0
+
+echo "Waiting up to 60s for MiniDev (minidev-docker)..."
+SECONDS=0
+while (( SECONDS < 60 )); do
+  if ssh -o BatchMode=yes -o ConnectTimeout=2 minidev-docker true >/dev/null 2>&1; then
+    echo "MiniDev is up: 'docker --context minidev' works."
+    exit 0
+  fi
+  sleep 3
+done
+echo "MiniDev not reachable after 60s. Cycle its Alexa smart plug (Off, 10s, On)." >&2
+exit 1

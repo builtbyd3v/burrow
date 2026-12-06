@@ -1,0 +1,123 @@
+# Batch 3 hub. Only n8n is public (n8n.<BURROW_DOMAIN> via cloudflared); everything else is Tailscale/LAN only.
+# Run: docker compose --env-file ~/cloud/.env up -d
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+
+name: batch3-hub
+networks:
+  default: { name: home-cloud }
+
+services:
+  home-postgres:
+    image: pgvector/pgvector:pg17
+    container_name: home-postgres
+    restart: unless-stopped
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 10s, timeout: 5s, retries: 10 }
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+
+  home-redis:
+    image: redis:7-alpine
+    container_name: home-redis
+    restart: unless-stopped
+    ports: ["6379:6379"]
+    command: redis-server --appendonly yes --maxmemory 200mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?}
+    volumes: ["redis_data:/data"]
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *logging
+
+  home-s3:
+    image: pgsty/silo:latest
+    container_name: home-s3
+    restart: unless-stopped
+    ports: ["9000:9000", "9001:9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${S3_ROOT_PASSWORD:?}
+    command: server /data --console-address ":9001"
+    volumes: ["s3_data:/data"]
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+
+  home-mailpit:
+    image: axllent/mailpit:latest
+    container_name: home-mailpit
+    restart: unless-stopped
+    ports: ["1025:1025", "8025:8025"]
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *logging
+
+  home-n8n:
+    image: n8nio/n8n:latest
+    container_name: home-n8n
+    restart: unless-stopped
+    ports: ["5678:5678"]
+    depends_on: { home-postgres: { condition: service_healthy } }
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: home-postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: postgres
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?}
+      N8N_HOST: n8n.${BURROW_DOMAIN:-example.com}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: https
+      WEBHOOK_URL: https://n8n.${BURROW_DOMAIN:-example.com}/
+      N8N_PROXY_HOPS: "1"
+      GENERIC_TIMEZONE: America/New_York
+      TZ: America/New_York
+      N8N_RUNNERS_ENABLED: "true"
+    volumes: ["n8n_data:/home/node/.n8n"]
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *logging
+
+  home-ollama:
+    image: ollama/ollama:latest
+    container_name: home-ollama
+    restart: unless-stopped
+    ports: ["11434:11434"]
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes: ["ollama_data:/root/.ollama"]
+    deploy: *gpu
+    mem_limit: 2560m
+    logging: *logging
+
+  home-litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: home-litellm
+    restart: unless-stopped
+    ports: ["4000:4000"]
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    volumes: ["./litellm/config.yaml:/app/config.yaml:ro"]
+    mem_limit: 1536m   # 512m OOM-kills at boot; steady state ~1.2 GB
+    cpus: 1.0
+    logging: *logging
+
+volumes:
+  postgres_data:
+  redis_data:
+  s3_data:
+  n8n_data:
+  ollama_data:

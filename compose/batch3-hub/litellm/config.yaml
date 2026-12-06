@@ -1,0 +1,17 @@
+# No master_key: Tailscale/LAN only, any dummy API key works.
+model_list:
+  - model_name: embed
+    litellm_params: { model: ollama/nomic-embed-text, api_base: "http://home-ollama:11434" }
+  - model_name: local-fast           # Optional Dev GPU llama.cpp server; errors after ~120 s when Dev is off/gaming (no fallback)
+    litellm_params: { model: openai/local-llm, api_base: "http://dev.tailnet.ts.net:8081/v1", api_key: "sk-local", timeout: 120 }
+
+router_settings:
+  num_retries: 0
+  cooldown_time: 30
+
+litellm_settings:
+  drop_params: true
+
+general_settings:
+  # New LiteLLM builds refuse to boot keyless. Opt out on purpose: Tailscale/LAN only, any dummy key works.
+  dangerously_permit_weak_or_unset_master_key: true

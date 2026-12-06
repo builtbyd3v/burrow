@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+DOMAIN="${BURROW_DOMAIN:-example.com}"
+
+usage() {
+  cat <<USAGE
+Usage: demo <port>|<host:port>
+       demo --check
+
+Publishes a local Mac server at https://demo.${DOMAIN} through MiniDev
+(reverse SSH tunnel to MiniDev 127.0.0.1:18080, served by cloudflared-minidev).
+
+Examples:
+  demo 3000              # http://127.0.0.1:3000
+  demo 127.0.0.1:5173
+  demo --check           # cloudflared-minidev status and :18080, opens no tunnel
+USAGE
+}
+
+[[ $# -eq 1 ]] || { usage >&2; exit 1; }
+
+case "$1" in
+  -h|--help) usage; exit 0 ;;
+  --check)
+    exec ssh -o BatchMode=yes minidev-docker \
+      'echo "cloudflared-minidev: $(systemctl is-active cloudflared-minidev)"; if ss -tln | grep -q "127.0.0.1:18080 "; then echo ":18080 busy (a demo is live)"; else echo ":18080 free"; fi' ;;
+  *:*) HOST="${1%:*}" PORT="${1##*:}" ;;
+  *) HOST=127.0.0.1 PORT="$1" ;;
+esac
+
+[[ "$PORT" =~ ^[0-9]+$ ]] || { echo "Bad port: $PORT" >&2; exit 1; }
+
+echo "Live at: https://demo.${DOMAIN} -> http://${HOST}:${PORT} (Ctrl+C to stop)"
+exec ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -R "127.0.0.1:18080:${HOST}:${PORT}" minidev-docker

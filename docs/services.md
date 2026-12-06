@@ -1,0 +1,98 @@
+# Burrow Services Catalog
+
+## TL;DR
+- **Core PaaS**: Coolify v4.7.10 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, and `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
+- **Batch 2 (Sandboxes on MiniDev)**: SearXNG (`:8888`), Browserless v2 Chromium (`:3010`), Webtop Ubuntu XFCE (`:3021` HTTPS, stopped by default), plus weekly cleanup and 15-min health alert systemd timers.
+- **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`), Redis 7 (`:6379`), Silo S3 (`:9000/:9001`), Mailpit (`:1025/:8025`), n8n (`https://n8n.<domain>`), Ollama (`:11434`, GPU embeddings), LiteLLM (`:4000`), and manual encrypted `restic` backups to Dev `D:`.
+- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>`, native Swift `/Applications/Burrow.app`, and zero-dependency `burrow-mcp`.
+- **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
+
+---
+
+## Complete Port & Endpoint Map (MiniDev)
+
+| Service | Endpoint / Port | Exposure | Memory Cap | Runtime / Location |
+|---|---|---|---|---|
+| Control Center PWA | `https://minidev.tailnet.ts.net` (`127.0.0.1:3030` -> Serve `:443`) | Tailscale HTTPS | 512M | systemd `home-control-center.service` (`~/cloud/control-center`) |
+| Burrow MCP | `https://mcp.example.com/mcp` (tunnel) and `https://minidev.tailnet.ts.net:3040/mcp` (Serve `:3040`), both -> `127.0.0.1:3041`, `GET /health` | Public + Bearer token | 128M | systemd user unit `burrow-mcp.service` (`~/cloud/burrow-mcp`) |
+| Coolify Dashboard | `http://minidev.tailnet.ts.net:8000` | Tailscale / LAN | - | Coolify v4.7.10 (`host.docker.internal:2222`) |
+| Coolify Proxy (Traefik v3.7) | `*.example.com` -> tunnel -> `:80` (also `:8080`) | Public (Cloudflare) | - | Config in Coolify DB + `/data/coolify/proxy/docker-compose.yml`. No `:443` binding (taken on WSL2 mirrored networking) |
+| SearXNG | `http://minidev.tailnet.ts.net:8888` (`/search?q=...&format=json`) | Tailscale / LAN | 512m | `compose/batch2-sandboxes/docker-compose.yml` |
+| Browserless v2 | `ws://minidev.tailnet.ts.net:3010` (`/content`, `/screenshot`) | Tailscale / LAN | 2.5g | `compose/batch2-sandboxes/docker-compose.yml` |
+| Webtop (XFCE) | `https://minidev.tailnet.ts.net:3021` (`:3020` -> Serve `:3021`) | Tailscale HTTPS | 2g (0 MB idle) | `compose/batch2-sandboxes/docker-compose.yml` (`restart: "no"`) |
+| Postgres 17 + pgvector | `minidev.tailnet.ts.net:5432` (DBs `postgres`, `n8n`) | Tailscale / LAN | 512m | `compose/batch3-hub/docker-compose.yml` |
+| Redis 7 | `minidev.tailnet.ts.net:6379` (AOF, 200 MB LRU) | Tailscale / LAN | 256m | `compose/batch3-hub/docker-compose.yml` |
+| Silo S3 (`pgsty/silo`) | `:9000` API, `:9001` Console | Tailscale / LAN | 512m | `compose/batch3-hub/docker-compose.yml` |
+| Mailpit | `:1025` SMTP, `:8025` Web/API | Tailscale / LAN | 128m | `compose/batch3-hub/docker-compose.yml` |
+| n8n | `https://n8n.example.com` (`127.0.0.1:5678`) | Public (Cloudflare) | 768m | `compose/batch3-hub/docker-compose.yml` |
+| Ollama (RTX 3060 Ti) | `http://minidev.tailnet.ts.net:11434` (`nomic-embed-text`) | Tailscale / LAN | 2.5g | `OLLAMA_KEEP_ALIVE=5m` |
+| LiteLLM Gateway | `http://minidev.tailnet.ts.net:4000/v1` | Tailscale / LAN | 1.5g | Single worker; routes `embed` (MiniDev Ollama) and optional `local-fast` (Dev GPU) |
+| Public Demo Tunnel | `https://demo.example.com` (`127.0.0.1:18080`) | Public (Cloudflare) | - | Reverse SSH tunnel filled on demand by Mac `demo <port>` |
+| Apollo (MiniDev & Dev) | `https://<host>:47990` (stream `:47989`) | Tailscale / LAN | - | Apollo 0.4.6 + SudoVDA (`headless_mode = enabled`, `dd_configuration_option = ensure_only_display`). Dev `ApolloService` is `Manual` |
+
+---
+
+## Native Retina 120 Hz Desktop Streaming
+
+- **Launchers**: `stream-minidev`, `stream-dev`, or `burrow://stream/<minidev|dev>` (handled by `/Applications/Burrow.app`).
+- **Dynamic display sizing**: `burrow-stream` queries CoreGraphics (`NSScreen.main` + `CGDisplayCopyAllDisplayModes`) for the active Mac display's native pixel dimensions and refresh rate, then launches Moonlight fullscreen so Apollo's SudoVDA creates an exact-match virtual display with zero letterboxing.
+- **Explicit quality flags**: `--bitrate 150000 --video-codec HEVC --yuv444 --no-hdr --vsync --frame-pacing` (overrides: `--bitrate`, `--codec HEVC|AV1|H.264|auto`, `--no-yuv444`).
+- **Measured live performance**: HEVC RExt 4:4:4 at 120 Hz, VideoToolbox hardware decode ~3.3 ms, 0% dropped frames.
+- **Concurrency & lifecycle**: PID-guarded lock directory prevents duplicate launches; `stream-dev` wakes Dev and starts `ApolloService` on demand; `burrow-stream stop-dev` (or Gaming Mode) returns Dev to zero idle.
+
+## Optional Dev GPU Inference (`compose/dev-llm`, Coding Mode only)
+
+- **Endpoint**: `http://dev.tailnet.ts.net:8081/v1` (OpenAI-compatible API, `/health`). Binds Dev's Tailscale IP only (`network_mode: host`), so the home LAN gets nothing.
+- **Runtime**: `ghcr.io/ggml-org/llama.cpp:server-cuda` (CUDA 12, avoiding `server-cuda13` `sm_89` MMQ regression), `restart: unless-stopped`.
+- **Tuning flags**: `-c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048`. Keeps `--fit on` (auto-places MoE layers across VRAM and system RAM with ~1 GiB VRAM headroom) and `--lazy-mode auto` (streams cold tables from NVMe on demand).
+- **Measured on RTX 4070 Ti (12 GB VRAM) + 9800X3D with a 35B-A3B Q4 MoE GGUF**: ~1,100 tok/s prompt eval and ~42 tok/s generation at 2.65k prompt tokens; ~1,650 tok/s prompt eval and 38 to 39 tok/s generation at 48k context with zero swap and steady 10.8 GB VRAM.
+- **Lifecycle**: Starts automatically when Dev enters Coding Mode (`/health` returns 200 in ~17 s) and stops cleanly on Gaming Mode `wsl --shutdown`.
+
+## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)
+
+- `deploy-repo <owner/repo> <subdomain> [--branch main] [--port 3000] [--project <name>] [--build-pack railpack|nixpacks|dockerfile] [--env-file <path|->] [--dry-run]`: creates a Coolify app from the installed GitHub App (`POST /api/v1/applications/private-github-app`, `instant_deploy: false`) at `https://<subdomain>.<domain>`. Redeploys automatically when the same repo already owns that subdomain; refuses (exit 1 / HTTP 409) when a different repo owns it.
+- **Build pack**: `railpack` is the default (CLI and Deploy tab). Nixpacks pinned Node 22.11, which broke Tailwind v4 ESM `require()`; Railpack uses current Node LTS.
+- **Write-only `.env` handling**: `--env-file` (or the Deploy tab `.env` textarea) parses `KEY=value` lines (`#` comments, `export `, quotes supported) and applies them via `PATCH /api/v1/applications/{uuid}/envs/bulk` before triggering `POST /api/v1/deploy`. Values travel on stdin or JSON body, never in argv, URLs, or error messages.
+- **Fail-closed build log masking**: the Deploy tab Logs drawer shows the last 80 visible build lines when the latest deployment failed or no container logs exist; otherwise container logs plus latest build status. Hidden Coolify debug entries are dropped, `--env 'K=V'` values are masked, and every env `value` and `real_value` of 6+ chars is replaced with `***`. If env values cannot be fetched or any value is hidden/empty, logs stay hidden rather than risk exposure.
+- **Full CRUD in Deploy tab**: Edit drawer loads `GET /api/coolify/{uuid}` (settings and env key names only, never values), patches only changed fields (`PATCH /api/v1/applications/{uuid}`), deletes individual env keys and preview twins (`DELETE /api/coolify/{uuid}/envs/{envUuid}`), and deletes apps with inline confirmation (`DELETE /api/v1/applications/{uuid}?delete_configurations=true&delete_volumes=true&docker_cleanup=true`).
+- **Reserved subdomains**: `n8n`, `demo`, `www`, `mcp` (routed above the wildcard in `cloudflared`).
+- **HTTPS loop prevention**: Apps are created with `is_force_https_enabled: false` because Cloudflare terminates public HTTPS and forwards HTTP to Traefik `:80`.
+
+## Burrow MCP (`burrow-mcp`)
+
+- **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
+- **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`.
+- **Allowlisted tools (7)**: `burrow_status`, `wake_dev`, `dev_mode` (`gaming|coding`), `dev_apollo` (`status|start|stop`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
+- **Client config**:
+  ```json
+  {
+    "mcpServers": {
+      "burrow": {
+        "type": "http",
+        "url": "https://mcp.example.com/mcp",
+        "headers": { "Authorization": "Bearer ${BURROW_MCP_TOKEN}" }
+      }
+    }
+  }
+  ```
+- **Deploy & tests**: `mcp-server/deploy.sh` runs all 14 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
+
+## Systemd Units & Timers (MiniDev)
+
+- `cloudflared-minidev.service`: 24/7 Cloudflare Tunnel (`/etc/cloudflared/config.yml`).
+- `home-control-center.service`: Next.js 16 Control Center on `127.0.0.1:3030` (`MemoryMax=512M`, `EnvironmentFile=~/cloud/.env`).
+- `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
+- `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
+- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status, sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
+
+## Tailscale Serve Ports (MiniDev)
+
+- `:443` -> `http://127.0.0.1:3030` (Control Center PWA)
+- `:3021` -> `http://127.0.0.1:3020` (Webtop HTTPS, required by Selkies)
+- `:3040` -> `http://127.0.0.1:3041` (Burrow MCP)
+- **Important**: Never run `tailscale serve reset` on MiniDev; remove individual ports with `tailscale serve --https=<port> off`. WSL2 cannot curl its own Tailscale Serve ports locally; test Serve URLs from MacBook or phone.
+
+## Backups & Multi-Agent Config Sync
+
+- **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Gaming Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
+- **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every 30 minutes and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Gaming Mode.

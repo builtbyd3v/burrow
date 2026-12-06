@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# deploy-repo: run MiniDev's Coolify quick-deploy from the Mac. Same arguments as scripts/minidev/deploy-repo.sh.
+# --env-file <path> is read here and streamed over ssh stdin (MiniDev reads it as --env-file -), so it never sits on MiniDev.
+set -euo pipefail
+(( $# )) || set -- --help
+args=() envf=/dev/null
+while (( $# )); do
+  if [[ $1 == --env-file && $# -ge 2 ]]; then
+    [[ $2 == - || -r $2 ]] || { echo "deploy-repo: env file not found: $2" >&2; exit 1; }
+    envf=$2 args+=(--env-file -); shift 2
+  else
+    args+=("$1"); shift
+  fi
+done
+[[ $envf == - ]] || exec < "$envf"
+exec ssh -o BatchMode=yes minidev-docker "~/cloud/scripts/deploy-repo.sh$(printf ' %q' "${args[@]}")"

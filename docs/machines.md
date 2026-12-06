@@ -1,0 +1,62 @@
+# Burrow Machines & Hardware
+
+## TL;DR
+- **MacBook Pro**: daily driver running standalone Docker CLI (default context `minidev`), Moonlight 6.2.0, `/Applications/Burrow.app`, and `sync-pcs`.
+- **MiniDev**: always-on 24/7 server (`minidev.tailnet.ts.net`), Gigabyte B550I AORUS PRO AX, Ryzen 9 5900X, 10 GB WSL2 RAM, RTX 3060 Ti 8 GB.
+- **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM (25 GB to WSL2), RTX 4070 Ti 12 GB, 1.9 TB `D:` drive. Optionally serves an OpenAI-compatible `llama.cpp` GPU server on `:8081` in Coding Mode.
+- **Wake-on-LAN works both ways**: `wake-dev` cold-boots Dev from MiniDev's Windows Ethernet NIC; `wake-minidev` wakes MiniDev from Dev Windows `:22` (plus a smart plug + BIOS `AC BACK = Always On` if both PCs are off).
+- **MiniDev boots unattended**: `sshd`, Tailscale, WSL2 Ubuntu 24.04 (`networkingMode=mirrored`), Docker + NVIDIA GPU passthrough, and background agent services start before Windows login.
+- **Dev boots zero-idle**: only `sshd`, `Tailscale`, and `Synergy Core Daemon` start. WSL2 starts when switched to Coding Mode; `ApolloService` starts on demand.
+
+---
+
+## Machine Matrix
+
+Replace the example hostnames, IPs, and MAC addresses in `.env.example` with your own values in `~/cloud/.env` (MiniDev) and `~/.config/burrow/config.env` (MacBook).
+
+| Field | MacBook Pro | MiniDev | Dev (Main PC) |
+|---|---|---|---|
+| Motherboard | Apple Silicon | Gigabyte `B550I AORUS PRO AX` | ASUS `ROG STRIX X870-F GAMING WIFI` |
+| CPU / WSL2 Threads | Apple Silicon | Ryzen 9 5900X (18 threads) | Ryzen 7 9800X3D (14 of 16 threads) |
+| WSL2 RAM / GPU | Unified | 10 GB / RTX 3060 Ti 8 GB | 25 GB + 8 GB swap / RTX 4070 Ti 12 GB |
+| Example LAN IP / MAC | `192.168.1.30` | `192.168.1.10` / `AA:BB:CC:DD:EE:01` | `192.168.1.20` / `AA:BB:CC:DD:EE:02` (Intel I226-V 2.5GbE) |
+| Example Tailscale DNS | `macbook.tailnet.ts.net` | `minidev.tailnet.ts.net` | `dev.tailnet.ts.net` |
+| Repo Checkout | `~/code/burrow` | `~/code/burrow` | `~/code/burrow` |
+
+---
+
+## SSH Aliases & Keys
+
+- **MacBook `~/.ssh/config` aliases**:
+  - `MiniDev`: `minidev` (LAN Win `:22`), `minidev-wsl`, `minidev-ts` (Tailscale Win `:22`), `minidev-ts-wsl`, `minidev-docker` (Tailscale WSL2 `:2222`, key-only).
+  - `Dev`: `mainpc` (LAN Win `:22`), `mainpc-wsl`, `mainpc-ts` (Tailscale Win `:22`), `mainpc-ts-wsl`, `dev-docker` (Tailscale WSL2 `:2222`, key-only).
+- **MiniDev `~/.ssh/config` aliases**:
+  - `dev-win`: Dev Windows `:22` (dedicated key `~/.ssh/id_ed25519_backup`, safe in Gaming Mode).
+  - `dev-d`: Dev WSL2 `:2222` (same key, Coding Mode only, used by `restic` and `swap-stack.sh`).
+- **Auth policy**: key-only SSH on both WSL2 `:2222` hosts; password login is disabled.
+- **SSH gotcha**: aliases that use `RemoteCommand` to enter WSL cannot accept an inline command argument. Use `ssh minidev-docker '<cmd>'` / `ssh dev-docker '<cmd>'` (direct WSL2 `sshd` on `:2222`) or heredocs.
+
+## Wake-on-LAN & BIOS Settings
+
+- **Dev (`ROG STRIX X870-F GAMING WIFI`, verified S5 cold boot)**:
+  - BIOS `Advanced -> APM Configuration`: `ErP Ready = Disabled`, `Power On By PCI-E = Enabled`.
+  - Windows Intel I226-V: `Wake on Magic Packet = Enabled`, `Wake On Magic Packet From S5 = Enabled`, `Energy Efficient Ethernet = Off`, `HiberbootEnabled = 0` (Fast Startup disabled).
+  - Sender: `scripts/minidev/wake-dev.sh` runs Windows PowerShell bound to MiniDev's physical LAN NIC and sends 102-byte magic packets to `<broadcast>:9`, `255.255.255.255:9`, and `<broadcast>:7` (avoids WSL2 mirrored-network broadcast drops). AM5 cold boot can exceed 60 s, so `wake-dev` waits up to 90 s.
+- **MiniDev (`B550I AORUS PRO AX`)**:
+  - BIOS `AC BACK = Always On`, plugged into a smart plug for hard cold-boot recovery if both PCs are off.
+  - `wake-minidev` sends WoL from Dev Windows `:22` (safe in Gaming Mode).
+
+## Windows Services, Tasks & Hardware Notes
+
+- **Dev Windows services**:
+  - `sshd` (`Automatic`), `Tailscale` (`Automatic`), `Synergy Core Daemon` (`Automatic`), `ApolloService` (`Manual`, stopped at boot; started by `dev-apollo.sh start` and stopped by `dev-apollo.sh stop` or Gaming Mode).
+  - Scheduled task: `T3Code-WSL-Autostart` (S4U, Highest, **no triggers**, kept Enabled). Runs only when `t3-coding-mode.ps1` calls `Start-ScheduledTask`. `t3-gaming-mode.ps1` stops it, stops `ApolloService`, and runs `wsl --shutdown`.
+- **MiniDev headless ergonomics**:
+  - RGB off: OpenRGB + PawnIO with a SYSTEM scheduled task (`RGB Lights Off`) running `OpenRGB.exe --noautoconnect --mode static --color 000000` 30 s after boot so RAM RGB without onboard memory stays dark after power-ups.
+- **Dev `.wslconfig`**:
+  - `memory=25GB`, `processors=14`, `swap=8GB`, `networkingMode=mirrored`, `vmIdleTimeout=-1`, `autoMemoryReclaim=gradual`. MiniDev stays at 10 GB.
+- **Synergy 3**:
+  - Both PCs pinned to Ethernet LAN with local user permissions granted on `C:\ProgramData\Synergy` via `icacls` so non-SYSTEM `synergy-service.exe` can follow primary switches.
+- **Firewall rules on both PCs**:
+  - `Dev Ports (Tailscale + LAN)`: inbound TCP strictly from `100.64.0.0/10` and `192.168.0.0/16`.
+  - `Apollo Streaming (Tailscale + LAN)`: TCP `47984,47989,47990,48010` and UDP `47998-48000,48002,48010` from Tailscale + LAN only (`scripts/windows/apollo-configure.ps1` strips the installer's open rules).

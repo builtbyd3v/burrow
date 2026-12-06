@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+
+usage() {
+  cat <<'EOF'
+Usage: devport <dev|minidev> <port> [port2 ...]
+       devport <dev|minidev> <local_port:remote_port> [...]
+
+Forwards ports from your remote WSL2 dev machine directly to http://localhost:<port> on your MacBook.
+Automatically uses fast home LAN if reachable, or falls back to Tailscale when away from home.
+
+Examples:
+  devport dev 3000                 # Dev PC :3000 -> Mac http://localhost:3000
+  devport minidev 3000 5173 8000   # Forward multiple ports at once
+  devport dev 3001:3000            # Dev PC :3000 -> Mac http://localhost:3001
+EOF
+  exit 1
+}
+
+if [[ $# -lt 2 ]]; then
+  usage
+fi
+
+TARGET="$1"
+shift
+
+case "$TARGET" in
+  dev|mainpc|main)
+    LAN_HOST="mainpc"
+    TS_HOST="mainpc-ts"
+    LAN_IP="${BURROW_DEV_LAN_IP:-192.168.1.20}"
+    LABEL="Dev"
+    ;;
+  minidev|mini)
+    LAN_HOST="minidev"
+    TS_HOST="minidev-ts"
+    LAN_IP="${BURROW_MINIDEV_LAN_IP:-192.168.1.10}"
+    LABEL="MiniDev"
+    ;;
+  *)
+    echo "Unknown target: $TARGET (expected 'dev' or 'minidev')" >&2
+    usage
+    ;;
+esac
+
+# Prefer fast home LAN when reachable, else Tailscale
+if nc -z -G 1 "$LAN_IP" 22 >/dev/null 2>&1; then
+  SSH_HOST="$LAN_HOST"
+  VIA="LAN ($LAN_IP)"
+else
+  SSH_HOST="$TS_HOST"
+  VIA="Tailscale"
+fi
+
+FWD_ARGS=()
+URLS=()
+for spec in "$@"; do
+  if [[ "$spec" == *:* ]]; then
+    LOCAL_PORT="${spec%%:*}"
+    REMOTE_PORT="${spec##*:}"
+  else
+    LOCAL_PORT="$spec"
+    REMOTE_PORT="$spec"
+  fi
+  FWD_ARGS+=(-L "127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}")
+  URLS+=("  http://localhost:${LOCAL_PORT}  ->  ${LABEL}:${REMOTE_PORT}")
+done
+
+echo "Tunneling to ${LABEL} via ${VIA}:"
+printf '%s\n' "${URLS[@]}"
+echo "Press Ctrl+C to stop."
+
+exec ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "${FWD_ARGS[@]}" "$SSH_HOST"

@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# burrow-stream: one-click native fullscreen Moonlight to MiniDev or Dev, sized to the active Mac display.
+# Never touches Dev's WSL2 (:2222) and never runs wsl.exe. Only uses mainpc-ts (Windows :22), minidev-ts, minidev-docker.
+set -euo pipefail
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"   # LaunchServices (burrow://) starts us with a minimal PATH
+
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+MOONLIGHT=/Applications/Moonlight.app/Contents/MacOS/Moonlight
+APP=Desktop
+DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+MINI_HOST="${BURROW_MINIDEV_HOST:-minidev.tailnet.ts.net}"
+DEV_APOLLO="${BURROW_REMOTE_SCRIPTS_DIR:-~/cloud/scripts}/dev-apollo.sh"
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
+PS="powershell -NoProfile -NonInteractive -Command"
+
+usage() {
+  cat <<'USAGE'
+Usage: burrow-stream <minidev|dev> [--dry-run] [--width W --height H --fps F]
+                     [--bitrate KBPS] [--codec HEVC|AV1|H.264|auto] [--no-yuv444]
+       burrow-stream stop-dev [--dry-run]
+
+Opens Moonlight fullscreen on the "Desktop" app, at the native pixel size and refresh rate of the
+active Mac display (Apollo's SudoVDA then creates a matching virtual display: no black bars).
+  dev       wakes Dev if needed (wake-dev), starts ApolloService on demand, then streams.
+            Apollo keeps running after Moonlight exits: stop it with 'burrow-stream stop-dev',
+            the Control Center, or Gaming Mode.
+  minidev   starts ApolloService on MiniDev if :47989 is closed, then streams.
+  stop-dev  stops ApolloService on Dev.
+  --dry-run prints the plan and the Moonlight command; only read-only probes run.
+Quality defaults (crisp Retina text at 120 Hz): --bitrate 150000 (Kbps), --codec HEVC, YUV 4:4:4 chroma,
+V-Sync + frame pacing, HDR off. Lower --bitrate for remote (non-LAN) streaming.
+USAGE
+}
+
+# The message travels as argv, never as AppleScript source, so CLI text cannot inject code.
+notify() {
+  osascript - "$1" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+on run argv
+  display notification (item 1 of argv) with title "Burrow"
+end run
+APPLESCRIPT
+}
+die() { echo "burrow-stream: $1" >&2; notify "$1"; exit 1; }
+apollo_up() { nc -z -G 2 "$1" 47989 >/dev/null 2>&1; }
+dev_up() { ssh -o BatchMode=yes -o ConnectTimeout=2 mainpc-ts "echo ok" >/dev/null 2>&1; }
+wait_apollo() { SECONDS=0; while (( SECONDS < 20 )); do apollo_up "$1" && return 0; sleep 1; done; return 1; }
+int() { [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "$1 needs a positive integer"; }
+# One stream launch at a time: a double-clicked link must not open two Moonlight sessions. exec keeps our PID,
+# so the lock stays held while Moonlight runs and goes stale (PID gone) when it quits.
+LOCK=/tmp/burrow-stream.lock
+take_lock() {
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    local pid; pid=$(cat "$LOCK/pid" 2>/dev/null) || { sleep 1; pid=$(cat "$LOCK/pid" 2>/dev/null || true); }
+    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+      echo "burrow-stream: a stream is already starting or running (PID $pid)."; notify "Burrow: a stream is already open."; exit 0
+    fi
+    rm -rf "$LOCK"; mkdir "$LOCK" || die "Could not take $LOCK"
+  fi
+  echo $$ > "$LOCK/pid"
+  trap 'rm -rf "$LOCK"' EXIT   # die paths before exec release it; exec itself skips the trap
+}
+
+# Native pixel size + refresh rate of the active display (NSScreen.main). Same native-mode lookup Moonlight uses.
+detect_display() {
+  /usr/bin/swift - <<'SWIFT'
+import AppKit
+guard let s = NSScreen.main,
+      let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+      let cur = CGDisplayCopyDisplayMode(id) else { exit(1) }
+let modes = (CGDisplayCopyAllDisplayModes(id, nil) as? [CGDisplayMode]) ?? []
+let native = modes.filter { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }.max { $0.pixelWidth < $1.pixelWidth } ?? cur
+var hz = Int(cur.refreshRate.rounded()); if hz == 0 { hz = s.maximumFramesPerSecond }
+print(native.pixelWidth & ~1, native.pixelHeight & ~1, hz, s.localizedName)
+SWIFT
+}
+
+TARGET="${1:-}"; shift || true
+case "$TARGET" in
+  minidev|dev|stop-dev) ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; die "Unknown target '${TARGET}'. Use minidev, dev or stop-dev." ;;
+esac
+
+DRY=0 W="" H="" F="" BITRATE=150000 CODEC=HEVC YUV=--yuv444
+while (( $# )); do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --width)  int "$1" "${2:-}"; W=$2; shift ;;
+    --height) int "$1" "${2:-}"; H=$2; shift ;;
+    --fps)    int "$1" "${2:-}"; F=$2; shift ;;
+    --bitrate) int "$1" "${2:-}"; BITRATE=$2; shift ;;
+    --codec)  case "${2:-}" in HEVC|AV1|H.264|auto) CODEC=$2 ;; *) die "--codec needs HEVC, AV1, H.264 or auto" ;; esac; shift ;;
+    --no-yuv444) YUV=--no-yuv444 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "Unknown option: $1" ;;
+  esac
+  shift
+done
+
+if [[ $TARGET == stop-dev ]]; then
+  if (( DRY )); then
+    echo "[dry-run] ssh minidev-docker '$DEV_APOLLO stop' (fallback: ssh mainpc-ts Stop-Service ApolloService -Force)"
+    exit 0
+  fi
+  dev_up || { echo "Dev is off: Apollo is already stopped."; exit 0; }
+  "${SSH[@]}" minidev-docker "$DEV_APOLLO stop" \
+    || "${SSH[@]}" mainpc-ts "$PS Stop-Service ApolloService -Force" \
+    || die "Could not stop Apollo on Dev."
+  notify "Apollo on Dev stopped."
+  exit 0
+fi
+
+[[ -x $MOONLIGHT ]] || die "Moonlight not found at $MOONLIGHT"
+(( DRY )) || take_lock
+
+DW=$W DH=$H DF=$F DNAME="(manual size, detection skipped)"
+if [[ -z $W || -z $H || -z $F ]]; then
+  read -r DW DH DF DNAME < <(detect_display) || die "Display detection failed: pass --width, --height and --fps."
+fi
+W=${W:-$DW} H=${H:-$DH} F=${F:-$DF}
+
+if [[ $TARGET == dev ]]; then HOST=$DEV_HOST; else HOST=$MINI_HOST; fi
+# fullscreen (not borderless): on the notched built-in panel Moonlight draws under the notch, so the
+# native 3024x1986 stream lights every pixel. Every quality flag is explicit: omitted ones inherit Moonlight's
+# saved GUI prefs. Frame pacing only takes effect with V-Sync on.
+CMD=("$MOONLIGHT" stream "$HOST" "$APP"
+  --resolution "${W}x${H}" --fps "$F" --bitrate "$BITRATE" --display-mode fullscreen
+  --video-decoder hardware --video-codec "$CODEC" "$YUV" --no-hdr --vsync --frame-pacing
+  --audio-config stereo --absolute-mouse --no-quit-after --keep-awake)
+
+if (( DRY )); then
+  echo "[dry-run] display: $DNAME, native ${DW}x${DH} @ ${DF}Hz -> streaming ${W}x${H} @ ${F}fps, ${BITRATE} Kbps $CODEC ${YUV#--}"
+  if [[ $TARGET == dev ]]; then
+    if dev_up; then echo "[dry-run] Dev Windows SSH: up"; else echo "[dry-run] Dev Windows SSH: down -> would notify and run ~/.local/bin/wake-dev"; fi
+  fi
+  if apollo_up "$HOST"; then echo "[dry-run] Apollo $HOST:47989: open"
+  elif [[ $TARGET == dev ]]; then echo "[dry-run] Apollo $HOST:47989: closed -> would run 'ssh minidev-docker $DEV_APOLLO start' (fallback: ssh mainpc-ts Start-Service ApolloService), wait up to 20s"
+  else echo "[dry-run] Apollo $HOST:47989: closed -> would run 'ssh minidev-ts Start-Service ApolloService', wait up to 20s"; fi
+  printf '[dry-run] exec'; printf ' %q' "${CMD[@]}"; echo
+  exit 0
+fi
+
+if [[ $TARGET == dev ]]; then
+  if ! dev_up; then
+    notify "Burrow: Waking Dev..."
+    "$HOME/.local/bin/wake-dev" || die "Dev did not wake. Check power state."
+  fi
+  if ! apollo_up "$HOST"; then
+    notify "Burrow: Starting Dev desktop..."
+    "${SSH[@]}" minidev-docker "$DEV_APOLLO start" \
+      || "${SSH[@]}" mainpc-ts "$PS Start-Service ApolloService" || true
+    wait_apollo "$HOST" || die "Apollo on Dev did not open :47989 within 20s."
+  fi
+else
+  if ! apollo_up "$HOST"; then
+    notify "Burrow: Starting MiniDev desktop..."
+    "${SSH[@]}" minidev-ts "$PS Start-Service ApolloService" || true
+    wait_apollo "$HOST" || die "Apollo on MiniDev did not open :47989 within 20s."
+  fi
+fi
+
+echo "Streaming $APP from $HOST at ${W}x${H} @ ${F}fps, ${BITRATE} Kbps $CODEC ${YUV#--}"
+exec "${CMD[@]}"

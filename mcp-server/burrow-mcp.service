@@ -1,0 +1,15 @@
+# systemd user unit. Installed by deploy.sh to ~/.config/systemd/user/ (Linger=yes keeps it up without a login).
+[Unit]
+Description=Burrow MCP server (127.0.0.1:3041, Tailscale Serve :3040 and Cloudflare Tunnel)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/cloud/burrow-mcp
+ExecStart=/usr/bin/node src/main.ts
+Restart=always
+RestartSec=3
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

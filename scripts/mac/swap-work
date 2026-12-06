@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# swap-work: move a repo's work in progress between this Mac and MiniDev/Dev WSL2 on a wip/<branch> git branch.
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+
+usage() {
+  cat <<'U'
+Usage: swap-work <push|pull> <minidev|dev> [repo-path] [--dry-run] [--force]
+
+push  Snapshot the working tree (tracked + untracked, not ignored) as a commit on top of HEAD,
+      without touching your branch, index or files. Push it to wip/<branch> in ~/code/<repo>
+      on the target, which checks that branch out.
+pull  Commit uncommitted work on the target's wip/<branch>, fetch it, and check it out here
+      as wip/<branch>. Never moves main or your current branch.
+
+Targets: minidev -> minidev-docker:~/code/<repo>
+         dev     -> dev-docker:~/code/<repo> (needs Dev :2222 = Coding Mode, else exit 2)
+Gitignored files (.env*, node_modules) do not travel.
+
+  --dry-run  Show what would happen, change nothing
+  --force    Overwrite a wip branch that has commits the other side does not have
+  -h|--help  This help
+U
+}
+
+ACTION='' TARGET='' REPO_PATH=. DRY=0 FORCE=0
+for a in "$@"; do
+  case $a in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY=1 ;;
+    --force) FORCE=1 ;;
+    -*) usage >&2; exit 1 ;;
+    *) if [ -z "$ACTION" ]; then ACTION=$a; elif [ -z "$TARGET" ]; then TARGET=$a; else REPO_PATH=$a; fi ;;
+  esac
+done
+case $ACTION in push|pull) ;; *) usage >&2; exit 1 ;; esac
+case $TARGET in
+  minidev) HOST=minidev-docker BASE="${BURROW_MINIDEV_CODE_DIR:-/home/user/code}" ;;
+  dev) HOST=dev-docker BASE="${BURROW_DEV_CODE_DIR:-/home/dev/code}" ;;
+  *) usage >&2; exit 1 ;;
+esac
+
+cd "$(git -C "$REPO_PATH" rev-parse --show-toplevel)"
+REPO=$(basename "$PWD") RDIR=$BASE/$(basename "$PWD")
+URL=ssh://$HOST$RDIR
+BR=$(git symbolic-ref --short -q HEAD) || { echo "Detached HEAD: check out a branch first." >&2; exit 1; }
+WIP=wip/${BR#wip/}
+MARK=refs/swap-work/$TARGET/$WIP # last wip commit synced with this target
+
+if [ "$TARGET" = dev ] && ! nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
+  echo "Dev :2222 closed (off or Gaming Mode). Not syncing." >&2; exit 2
+fi
+r() { ssh -o BatchMode=yes "$HOST" "$@"; }
+tip() { git ls-remote "$URL" "refs/heads/$WIP" 2>/dev/null | cut -f1 || true; }
+
+if [ "$ACTION" = push ]; then
+  # Snapshot via a throwaway index: the real index, branch and files stay untouched.
+  idx=$(mktemp); trap 'rm -f "$idx"' EXIT
+  cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || true
+  GIT_INDEX_FILE=$idx git add -A
+  tree=$(GIT_INDEX_FILE=$idx git write-tree)
+  if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then SNAP=$(git rev-parse HEAD) STATE="clean, pushing HEAD"
+  else SNAP=$(git commit-tree "$tree" -p HEAD -m "wip: snapshot of $BR from $(hostname -s)") STATE="dirty, pushing snapshot commit"; fi
+
+  RTIP=$(tip) LAST=$(git rev-parse -q --verify "$MARK" || true)
+  RS=${RTIP:0:7}
+  if [ -n "$RTIP" ] && [ "$RTIP" != "$LAST" ] && ! git merge-base --is-ancestor "$RTIP" "$SNAP" 2>/dev/null && [ $FORCE = 0 ]; then
+    echo "$TARGET:$WIP has commits you have not pulled. Run: swap-work pull $TARGET (or add --force)." >&2; exit 1
+  fi
+  echo "$REPO: $BR is $STATE $(git rev-parse --short "$SNAP") -> $TARGET:$RDIR ($WIP, remote tip: ${RS:-none})"
+  if [ $DRY = 1 ]; then
+    echo "[dry-run] would: create $RDIR if missing (git init, receive.denyCurrentBranch=updateInstead),"
+    echo "[dry-run]        git push --force $URL $(git rev-parse --short "$SNAP"):refs/heads/$WIP, then check out $WIP there"
+    exit 0
+  fi
+  r "mkdir -p $RDIR && cd $RDIR && { [ -d .git ] || git init -q; } && git config receive.denyCurrentBranch updateInstead"
+  git push -q --force "$URL" "$SNAP:refs/heads/$WIP"
+  r "cd $RDIR && { [ \"\$(git symbolic-ref --short -q HEAD)\" = $WIP ] || git checkout -q $WIP; } && git log -1 --oneline"
+  git update-ref "$MARK" "$SNAP"
+  echo "Resume: ssh -t $HOST 'cd $RDIR && exec \$SHELL -l'"
+  echo "In a T3 thread? Use T3 Code's thread handoff to $TARGET so the agent context moves too."
+  exit 0
+fi
+
+# pull
+r "test -d $RDIR/.git" || { echo "No repo at $TARGET:$RDIR." >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "Local working tree has changes: commit or stash first." >&2; exit 1; }
+echo "$REPO: $TARGET:$RDIR ($WIP) -> local $WIP"
+r "cd $RDIR && git status -sb | head -6"
+if [ $DRY = 1 ]; then
+  echo "[dry-run] would: commit uncommitted work on $TARGET if it is on $WIP, fetch $WIP, check out local $WIP (main untouched)"
+  exit 0
+fi
+r "cd $RDIR && if [ \"\$(git symbolic-ref --short -q HEAD)\" = $WIP ] && [ -n \"\$(git status --porcelain)\" ]; then git add -A && git commit -qm 'wip: snapshot from $TARGET'; fi"
+git fetch -q "$URL" "refs/heads/$WIP"
+NEW=$(git rev-parse FETCH_HEAD) OLD=$(git rev-parse -q --verify "refs/heads/$WIP" || true)
+if [ -n "$OLD" ] && ! git merge-base --is-ancestor "$OLD" "$NEW" && [ $FORCE = 0 ]; then
+  echo "Local $WIP has commits $TARGET does not have. Push first, or add --force." >&2; exit 1
+fi
+if [ "$BR" = "$WIP" ]; then git reset -q --hard "$NEW"; else git branch -f "$WIP" "$NEW" && git switch -q "$WIP"; fi
+git update-ref "$MARK" "$NEW"
+echo "On $WIP at $(git log -1 --oneline)."
+echo "Fold back into ${BR#wip/}: git switch ${BR#wip/} && git merge --squash $WIP"
