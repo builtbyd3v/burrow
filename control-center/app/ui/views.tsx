@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
-import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type Overview } from "@/lib/types";
+import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
 import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, useRun } from "./bits";
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
@@ -50,6 +50,61 @@ function LoadBar({ label, value }: LoadBarProps) {
   );
 }
 
+type ModeConfirmProps = { text: string | null; busy: boolean; onConfirm: () => void; onCancel: () => void };
+
+function ModeConfirm({ text, busy, onConfirm, onCancel }: ModeConfirmProps) {
+  return (
+    <Reveal open={text !== null}>
+      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-card border border-line bg-raised p-3">
+        <p className="min-w-56 flex-1 text-sm">{text}</p>
+        <Button tone="primary" disabled={busy} onClick={onConfirm}>
+          {busy ? "Switching" : "Switch"}
+        </Button>
+        <Button disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </Reveal>
+  );
+}
+
+const MINIDEV_COPY: Record<MiniDevState, string> = {
+  streaming: "Switch MiniDev to Streaming Mode? This stops Docker, Coolify, cloudflared, t3code and Apollo to free RAM for OBS. Control Center and SSH stay up.",
+  coding: "Switch MiniDev to Coding Mode? This restarts Docker, Coolify, cloudflared, t3code and Apollo.",
+};
+
+type MiniDevControlProps = { state: MiniDevState | null; reload: () => void };
+
+export function MiniDevControl({ state, reload }: MiniDevControlProps) {
+  const [pending, setPending] = useState<MiniDevState | null>(null);
+  const mode = useRun();
+
+  async function confirm() {
+    if (!pending) return;
+    await mode.go("/api/minidev/mode", { action: pending });
+    setPending(null);
+    reload();
+  }
+
+  return (
+    <div>
+      <Segmented
+        id="minidev-pill"
+        label="MiniDev mode"
+        value={state}
+        disabled={mode.busy}
+        onChange={(v) => v !== state && setPending(v)}
+        options={[
+          { value: "coding", label: "Coding" },
+          { value: "streaming", label: "Streaming" },
+        ]}
+      />
+      <ModeConfirm text={pending ? MINIDEV_COPY[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
+      <ResultText result={mode.result} />
+    </div>
+  );
+}
+
 const DEV_COPY: Record<Exclude<DevState, "offline">, string> = {
   gaming: "Switch Dev to Gaming Mode? This shuts down WSL2, so Docker, builds and agents on Dev stop.",
   coding: "Switch Dev to Coding Mode? This ends the gaming session and starts WSL2.",
@@ -92,17 +147,7 @@ export function DevControl({ state, reload }: DevControlProps) {
           </Button>
         )}
       </div>
-      <Reveal open={pending !== null}>
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-card border border-line bg-raised p-3">
-          <p className="min-w-56 flex-1 text-sm">{pending && DEV_COPY[pending]}</p>
-          <Button tone="primary" disabled={mode.busy} onClick={confirm}>
-            {mode.busy ? "Switching" : "Switch"}
-          </Button>
-          <Button disabled={mode.busy} onClick={() => setPending(null)}>
-            Cancel
-          </Button>
-        </div>
-      </Reveal>
+      <ModeConfirm text={pending ? DEV_COPY[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
       <ResultText result={mode.result ?? wake.result} />
     </div>
   );
@@ -204,11 +249,19 @@ function ApolloToggle({ state, reload }: ApolloToggleProps) {
 export function OverviewView({ data, reload }: ViewProps) {
   const backup = useRun();
   const h = data?.host;
+  const miniMode = data?.minidevMode?.state ?? null;
   const dev = data?.dev?.state ?? null;
   const key = (data?.containers ?? []).filter((c) => KEY_CONTAINERS.includes(c.name));
   return (
     <div className="grid gap-4 lg:grid-cols-5">
-      <Card title="MiniDev 24/7" aside={<span className="text-xs text-muted">RTX 3060 Ti</span>} className="lg:col-span-3">
+      <Card
+        title="MiniDev 24/7"
+        aside={<span className="text-xs capitalize text-muted">{miniMode ? `${miniMode} · RTX 3060 Ti` : "RTX 3060 Ti"}</span>}
+        className="lg:col-span-3"
+      >
+        <div className="mb-5">
+          <MiniDevControl state={miniMode} reload={reload} />
+        </div>
         {h ? (
           <>
             <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
@@ -241,8 +294,8 @@ export function OverviewView({ data, reload }: ViewProps) {
       </Card>
 
       <Card title="Backup to Dev D:" className="lg:col-span-2">
-        <p className="text-sm text-muted">Postgres dumps and restic snapshot over SFTP. Needs Dev in Coding Mode.</p>
-        <Button tone="primary" className="mt-4" disabled={backup.busy || dev !== "coding"} onClick={() => backup.go("/api/backup").then(reload)}>
+        <p className="text-sm text-muted">Postgres dumps and restic snapshot over SFTP. Needs MiniDev and Dev in Coding Mode.</p>
+        <Button tone="primary" className="mt-4" disabled={backup.busy || dev !== "coding" || miniMode === "streaming"} onClick={() => backup.go("/api/backup").then(reload)}>
           {backup.busy ? "Backing up" : "Back up now"}
         </Button>
         <ResultText result={backup.result} />
@@ -264,11 +317,15 @@ export function OverviewView({ data, reload }: ViewProps) {
       </Card>
 
       <Card title="Key containers" className="lg:col-span-5">
-        <ul>
-          {key.map((c) => (
-            <ContainerRow key={c.name} c={c} reload={reload} actions={false} />
-          ))}
-        </ul>
+        {miniMode === "streaming" && key.length === 0 ? (
+          <p className="text-sm text-muted">Containers are stopped in Streaming Mode.</p>
+        ) : (
+          <ul>
+            {key.map((c) => (
+              <ContainerRow key={c.name} c={c} reload={reload} actions={false} />
+            ))}
+          </ul>
+        )}
       </Card>
     </div>
   );

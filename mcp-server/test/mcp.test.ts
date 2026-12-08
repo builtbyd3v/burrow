@@ -15,6 +15,9 @@ const deps: Deps = {
     calls.push({ file, args });
     if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-n8n\trunning\tUp 2 hours" };
     if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"coding","win22":true,"wsl2222":true}' };
+    if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
+      return { ok: true, exitCode: 0, output: '{"state":"coding","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
+    }
     if (file.endsWith("host-metrics.sh")) return { ok: true, exitCode: 0, output: '{"uptimeSec":42}' };
     if (file.endsWith("dev-apollo.sh")) return { ok: true, exitCode: 0, output: args[1] === "minidev" ? "running" : "stopped" };
     if (file === "docker" && args[0] === "logs") return { ok: true, exitCode: 0, output: "\x1b[32mhello\x1b[0m" };
@@ -97,7 +100,7 @@ test("ping, unknown method, unknown tool", async () => {
 
 test("tools/list exposes exactly the allowlisted tools, no LLM inference tools", async () => {
   const names = (await rpc<{ tools: { name: string }[] }>("tools/list")).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["burrow_status", "wake_dev", "dev_mode", "dev_apollo", "deploy_repo", "containers", "backup"]);
+  assert.deepEqual(names, ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "deploy_repo", "containers", "backup"]);
   assert.ok(!JSON.stringify((await rpc("tools/list")).result).toLowerCase().includes("inference"));
 });
 
@@ -108,13 +111,34 @@ test("burrow_status aggregates MiniDev, Dev and containers", async () => {
   assert.equal(s.dev.state, "coding");
   assert.equal(s.dev.apollo, "stopped");
   assert.equal(s.minidev.apollo, "running");
+  assert.equal(s.minidev.mode.state, "coding");
   assert.equal(s.containers[0].name, "home-n8n");
+});
+
+test("burrow_status skips docker ps when MiniDev is in streaming mode", async () => {
+  const saved = deps.exec;
+  deps.exec = async (file, args) => {
+    if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
+      calls.push({ file, args });
+      return { ok: true, exitCode: 0, output: '{"state":"streaming","docker":false,"cloudflared":false,"t3code":false,"apollo":false}' };
+    }
+    return saved(file, args, 10_000);
+  };
+  const r = await tool("burrow_status", {});
+  deps.exec = saved;
+  assert.equal(r.isError, false);
+  const s = JSON.parse(r.content[0]!.text);
+  assert.equal(s.minidev.mode.state, "streaming");
+  assert.deepEqual(s.containers, []);
+  assert.ok(!calls.some((c) => c.file === "docker"));
 });
 
 test("input validation rejects bad enums and injection attempts without running anything", async () => {
   const bad: [string, unknown][] = [
     ["dev_mode", { mode: "party" }],
     ["dev_mode", { mode: "gaming; reboot" }],
+    ["minidev_mode", { mode: "party" }],
+    ["minidev_mode", { mode: "streaming; reboot" }],
     ["dev_apollo", { action: "restart" }],
     ["deploy_repo", { action: "deploy", repo: "someone-else/app", subdomain: "x" }],
     ["deploy_repo", { action: "deploy", repo: "app;rm -rf /", subdomain: "x" }],
@@ -141,6 +165,7 @@ test("input validation rejects bad enums and injection attempts without running 
 test("valid calls run the right script with exact args", async () => {
   await tool("dev_apollo", { action: "status" });
   await tool("dev_mode", { mode: "coding" });
+  await tool("minidev_mode", { mode: "streaming" });
   await tool("wake_dev", {});
   await tool("deploy_repo", { action: "list" });
   await tool("deploy_repo", { action: "deploy", repo: `${OWNER}/my-app`, subdomain: "my-app", branch: "dev", port: 8080 });
@@ -148,6 +173,7 @@ test("valid calls run the right script with exact args", async () => {
   assert.deepEqual(calls, [
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["status"] },
     { file: `${SCRIPTS}/dev-mode.sh`, args: ["coding"] },
+    { file: `${SCRIPTS}/minidev-mode.sh`, args: ["streaming"] },
     { file: `${SCRIPTS}/wake-dev.sh`, args: [] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: ["--list"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: [`${OWNER}/my-app`, "my-app", "--branch", "dev", "--port", "8080"] },

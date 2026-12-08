@@ -33,6 +33,7 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
 - **MiniDev `~/.ssh/config` aliases**:
   - `dev-win`: Dev Windows `:22` (dedicated key `~/.ssh/id_ed25519_backup`, safe in Gaming Mode).
   - `dev-d`: Dev WSL2 `:2222` (same key, Coding Mode only, used by `restic` and `swap-stack.sh`).
+  - `minidev-win`: MiniDev Windows `:22` (`127.0.0.1`, same key, optional elevated bridge so `minidev-mode.sh` can stop/start `ApolloService`).
 - **Auth policy**: key-only SSH on both WSL2 `:2222` hosts; password login is disabled.
 - **SSH gotcha**: aliases that use `RemoteCommand` to enter WSL cannot accept an inline command argument. Use `ssh minidev-docker '<cmd>'` / `ssh dev-docker '<cmd>'` (direct WSL2 `sshd` on `:2222`) or heredocs.
 

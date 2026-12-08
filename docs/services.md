@@ -62,7 +62,7 @@
 
 - **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
 - **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`.
-- **Allowlisted tools (7)**: `burrow_status`, `wake_dev`, `dev_mode` (`gaming|coding`), `dev_apollo` (`status|start|stop`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
+- **Allowlisted tools (8)**: `burrow_status`, `wake_dev`, `dev_mode` (`gaming|coding`), `minidev_mode` (`coding|streaming`), `dev_apollo` (`status|start|stop`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
 - **Client config**:
   ```json
   {
@@ -75,7 +75,7 @@
     }
   }
   ```
-- **Deploy & tests**: `mcp-server/deploy.sh` runs all 14 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
+- **Deploy & tests**: `mcp-server/deploy.sh` runs all 15 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
 
 ## Systemd Units & Timers (MiniDev)
 
@@ -83,7 +83,7 @@
 - `home-control-center.service`: Next.js 16 Control Center on `127.0.0.1:3030` (`MemoryMax=512M`, `EnvironmentFile=~/cloud/.env`).
 - `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
-- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status, sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
+- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Streaming Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
 ## Tailscale Serve Ports (MiniDev)
 

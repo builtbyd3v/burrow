@@ -19,12 +19,14 @@ alert() { # stamp, title, message
 
 disk=$(df -P /mnt/c | awk 'NR==2 {gsub("%",""); print $5}')
 root=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
+if [ -f /tmp/burrow-streaming-mode ]; then mode=streaming; else mode=coding; fi
 if systemctl is-active --quiet cloudflared-minidev; then tunnel=active; else tunnel=inactive; fi
 
 case "${1:-}" in
   --dry-run)
     echo "/mnt/c (Windows SSD): ${disk}% (alert at ${THRESH}%)"
     echo "/ (WSL2): ${root}%"
+    echo "minidev mode: $mode"
     echo "cloudflared-minidev: $tunnel"
     echo "healthchecks ping: $([ -n "${HEALTHCHECKS_PING_URL:-}" ] && echo configured || echo not set)"
     exit 0 ;;
@@ -34,6 +36,8 @@ case "${1:-}" in
 esac
 
 [ "$disk" -ge "$THRESH" ] && alert disk "MiniDev disk ${disk}%" "Windows SSD /mnt/c is at ${disk}% (WSL2 / at ${root}%)."
-[ "$tunnel" = active ] || alert tunnel "MiniDev tunnel down" "cloudflared-minidev is $tunnel: *.${DOMAIN} is offline."
+if [ "$mode" = coding ]; then
+  [ "$tunnel" = active ] || alert tunnel "MiniDev tunnel down" "cloudflared-minidev is $tunnel: *.${DOMAIN} is offline."
+fi
 if [ -n "${HEALTHCHECKS_PING_URL:-}" ]; then curl -fsS -m 5 -o /dev/null "$HEALTHCHECKS_PING_URL" || echo "healthchecks ping failed" >&2; fi
-echo "ok: disk ${disk}%, tunnel $tunnel"
+echo "ok: mode $mode, disk ${disk}%, tunnel $tunnel"

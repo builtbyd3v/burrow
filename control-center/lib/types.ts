@@ -28,6 +28,15 @@ export type HostMetrics = {
   tailscaleCertExpiry: string | null;
 };
 
+export type MiniDevState = "coding" | "streaming";
+export type MiniDevStatus = {
+  state: MiniDevState;
+  docker: boolean;
+  cloudflared: boolean;
+  t3code: boolean;
+  apollo: boolean;
+  checkedAt: string;
+};
 export type DevState = "offline" | "gaming" | "coding";
 export type DevStatus = { state: DevState; checkedAt: string };
 export type ApolloState = "running" | "stopped" | "offline";
@@ -47,6 +56,7 @@ export type Named = { uuid: string; name: string };
 
 export type Overview = {
   host: HostMetrics | null;
+  minidevMode: MiniDevStatus | null;
   dev: DevStatus | null;
   devApollo: ApolloState;
   minidevApollo: Exclude<ApolloState, "offline">;

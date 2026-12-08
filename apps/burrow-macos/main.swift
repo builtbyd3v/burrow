@@ -114,21 +114,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         notify("Waking Dev...")
         spawn("\(home)/.local/bin/wake-dev", []) { notify($0 == 0 ? "Dev is up." : "Dev did not wake. See ~/Library/Logs/Burrow.log") }
     }
-    @objc func codingMode() { switchDevMode("coding", warning: "Coding Mode ends any running game on Dev and starts WSL2.") }
-    @objc func gamingMode() { switchDevMode("gaming", warning: "Gaming Mode stops WSL2, Docker and Apollo on Dev.") }
+    @objc func codingMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "coding", warning: "Coding Mode ends any running game on Dev and starts WSL2.") }
+    @objc func gamingMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "gaming", warning: "Gaming Mode stops WSL2, Docker and Apollo on Dev.") }
+    @objc func minidevCodingMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "coding", warning: "Coding Mode restarts Docker, Coolify, cloudflared, t3code and Apollo on MiniDev.") }
+    @objc func minidevStreamingMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "streaming", warning: "Streaming Mode stops Docker, Coolify, cloudflared, t3code and Apollo on MiniDev to free RAM for OBS. Control Center and SSH stay up.") }
 
-    func switchDevMode(_ mode: String, warning: String) {
+    func switchMode(host: String, script: String, mode: String, warning: String) {
         let alert = NSAlert()
-        alert.messageText = "Switch Dev to \(mode.capitalized) Mode?"
+        alert.messageText = "Switch \(host) to \(mode.capitalized) Mode?"
         alert.informativeText = warning
         alert.addButton(withTitle: "Switch")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        notify("Switching Dev to \(mode.capitalized) Mode...")
-        spawn("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "minidev-docker",
-                               "~/cloud/scripts/dev-mode.sh", mode]) {
-            notify($0 == 0 ? "Dev is in \(mode.capitalized) Mode." : "Dev mode switch failed. See ~/Library/Logs/Burrow.log")
+        notify("Switching \(host) to \(mode.capitalized) Mode...")
+        spawn("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "minidev-docker", script, mode]) {
+            notify($0 == 0 ? "\(host) is in \(mode.capitalized) Mode." : "\(host) mode switch failed. See ~/Library/Logs/Burrow.log")
         }
     }
 
@@ -232,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add("Stream MiniDev (Fullscreen)", #selector(streamMiniDev))
         add("Stream Dev (Fullscreen)", #selector(streamDev))
         add("Stop Dev Apollo", #selector(stopDevApollo))
+        m.addItem(.separator())
+        add("MiniDev Coding Mode", #selector(minidevCodingMode))
+        add("MiniDev Streaming Mode", #selector(minidevStreamingMode))
         m.addItem(.separator())
         add("Wake Dev", #selector(wakeDev))
         add("Dev Coding Mode", #selector(codingMode))

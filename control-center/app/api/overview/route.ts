@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { json, oneOf, withAuth } from "@/lib/api";
 import { coolify, list, message, rec, str } from "@/lib/coolify";
 import { CLOUD, SCRIPTS, parseJson, run } from "@/lib/run";
-import type { Container, DevStatus, HostMetrics, Overview } from "@/lib/types";
+import type { Container, DevStatus, HostMetrics, MiniDevStatus, Overview } from "@/lib/types";
 
 const lines = (s: string) => s.split("\n").filter(Boolean).map((l) => rec(parseJson(l)));
 
@@ -37,28 +37,37 @@ async function backupLog(): Promise<string[]> {
   }
 }
 
+const EMPTY_COOLIFY: Overview["coolify"] = { version: null, apps: [], servers: [], projects: [], error: null };
+
 export const GET = withAuth(async () => {
-  const [host, dev, devApollo, minidevApollo, ctrs, backup, version, apps, servers, projects] = await Promise.all([
-    run(`${SCRIPTS}/host-metrics.sh`, [], 15_000),
-    run(`${SCRIPTS}/dev-status.sh`, [], 10_000),
-    run(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000),
-    run(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000),
-    containers(),
-    backupLog(),
-    coolify("/version"),
-    coolify("/applications"),
-    coolify("/servers"),
-    coolify("/projects"),
+  // Start independent probes immediately; gate only Docker/Coolify calls on MiniDev mode.
+  const hostP = run(`${SCRIPTS}/host-metrics.sh`, [], 15_000);
+  const devP = run(`${SCRIPTS}/dev-status.sh`, [], 10_000);
+  const devApolloP = run(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000);
+  const minidevApolloP = run(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000);
+  const backupP = backupLog();
+  const miniModeRes = await run(`${SCRIPTS}/minidev-mode.sh`, ["status"], 5_000);
+  const minidevMode = miniModeRes.ok ? (parseJson(miniModeRes.output) as MiniDevStatus | null) : null;
+  const streaming = minidevMode?.state === "streaming";
+
+  const [host, dev, devApollo, minidevApollo, backup, dockerPart] = await Promise.all([
+    hostP,
+    devP,
+    devApolloP,
+    minidevApolloP,
+    backupP,
+    streaming
+      ? Promise.resolve(null)
+      : Promise.all([containers(), coolify("/version"), coolify("/applications"), coolify("/servers"), coolify("/projects")]),
   ]);
-  const failed = [version, apps, servers, projects].find((r) => !r.ok);
-  const body: Overview = {
-    host: host.ok ? (parseJson(host.output) as HostMetrics | null) : null,
-    dev: dev.ok ? (parseJson(dev.output) as DevStatus | null) : null,
-    devApollo: oneOf(devApollo.output, ["running", "stopped", "offline"] as const) ? devApollo.output : "offline",
-    minidevApollo: minidevApollo.output === "running" ? "running" : "stopped",
-    containers: ctrs,
-    backupLog: backup,
-    coolify: {
+
+  let ctrs: Container[] = [];
+  let coolifyData = EMPTY_COOLIFY;
+  if (dockerPart) {
+    const [listCtrs, version, apps, servers, projects] = dockerPart;
+    const failed = [version, apps, servers, projects].find((r) => !r.ok);
+    ctrs = listCtrs;
+    coolifyData = {
       version: version.ok ? str(version.data) : null,
       apps: list(apps.data).map((a) => ({
         uuid: str(a.uuid),
@@ -71,7 +80,18 @@ export const GET = withAuth(async () => {
       servers: list(servers.data).map((s) => ({ uuid: str(s.uuid), name: str(s.name) })),
       projects: list(projects.data).map((p) => ({ uuid: str(p.uuid), name: str(p.name) })),
       error: failed ? message(failed) : null,
-    },
+    };
+  }
+
+  const body: Overview = {
+    host: host.ok ? (parseJson(host.output) as HostMetrics | null) : null,
+    minidevMode,
+    dev: dev.ok ? (parseJson(dev.output) as DevStatus | null) : null,
+    devApollo: oneOf(devApollo.output, ["running", "stopped", "offline"] as const) ? devApollo.output : "offline",
+    minidevApollo: minidevApollo.output === "running" ? "running" : "stopped",
+    containers: ctrs,
+    backupLog: backup,
+    coolify: coolifyData,
     at: new Date().toISOString(),
   };
   return json(body);

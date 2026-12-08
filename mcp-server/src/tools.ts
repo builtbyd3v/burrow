@@ -69,18 +69,25 @@ export const TOOLS: Tool[] = [
   {
     name: "burrow_status",
     description:
-      "Read-only live status: MiniDev host metrics and Apollo, Dev state (offline | gaming = Windows :22 only | coding = WSL2 :2222 open) and Dev Apollo, plus every Docker container on MiniDev.",
+      "Read-only live status: MiniDev host metrics, mode (coding | streaming) and Apollo, Dev state (offline | gaming = Windows :22 only | coding = WSL2 :2222 open) and Dev Apollo, plus every Docker container on MiniDev.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async run(_a, d) {
+      const hostP = d.exec(`${SCRIPTS}/host-metrics.sh`, [], 15_000);
+      const devP = d.exec(`${SCRIPTS}/dev-status.sh`, [], 10_000);
+      const devApolloP = d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000);
+      const miniApolloP = d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000);
+      const miniMode = await d.exec(`${SCRIPTS}/minidev-mode.sh`, ["status"], 5_000);
+      const parsedMode = miniMode.ok ? parse(miniMode.output) : null;
+      const streaming = typeof parsedMode === "object" && parsedMode !== null && (parsedMode as { state?: unknown }).state === "streaming";
       const [host, dev, devApollo, miniApollo, containers] = await Promise.all([
-        d.exec(`${SCRIPTS}/host-metrics.sh`, [], 15_000),
-        d.exec(`${SCRIPTS}/dev-status.sh`, [], 10_000),
-        d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000),
-        d.exec(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000),
-        dockerPs(d),
+        hostP,
+        devP,
+        devApolloP,
+        miniApolloP,
+        streaming ? Promise.resolve([]) : dockerPs(d),
       ]);
       const status = {
-        minidev: { host: host.ok ? parse(host.output) : null, apollo: miniApollo.output || "stopped" },
+        minidev: { host: host.ok ? parse(host.output) : null, mode: parsedMode, apollo: miniApollo.output || "stopped" },
         dev: { ...(dev.ok ? (parse(dev.output) as object) : { state: "unknown" }), apollo: devApollo.output || "offline" },
         containers,
       };
@@ -99,6 +106,13 @@ export const TOOLS: Tool[] = [
       "Switch Dev between Gaming Mode (shuts down WSL2: Docker, builds and agents on Dev stop) and Coding Mode (starts WSL2). Needs Dev awake (Windows SSH :22).",
     inputSchema: enumSchema("mode", ["gaming", "coding"]),
     run: (a, d) => d.exec(`${SCRIPTS}/dev-mode.sh`, [oneOf(a, "mode", ["gaming", "coding"] as const)], 180_000),
+  },
+  {
+    name: "minidev_mode",
+    description:
+      "Switch MiniDev between Streaming Mode (stops Docker, Coolify, cloudflared, t3code and Apollo and flushes page cache; keeps Control Center, burrow-mcp and SSH live) and Coding Mode (restarts them).",
+    inputSchema: enumSchema("mode", ["coding", "streaming"]),
+    run: (a, d) => d.exec(`${SCRIPTS}/minidev-mode.sh`, [oneOf(a, "mode", ["coding", "streaming"] as const)], 120_000),
   },
   {
     name: "dev_apollo",
