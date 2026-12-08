@@ -61,6 +61,7 @@ export type Overview = {
   dev: DevStatus | null;
   devApollo: ApolloState;
   minidevApollo: Exclude<ApolloState, "offline">;
+  minidevPlugConfigured: boolean;
   containers: Container[];
   backupLog: string[];
   coolify: { version: string | null; apps: CoolifyApp[]; servers: Named[]; projects: Named[]; error: string | null };

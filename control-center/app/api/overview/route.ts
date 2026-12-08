@@ -95,6 +95,7 @@ export const GET = withAuth(async () => {
     dev: devStatus,
     devApollo: oneOf(devApollo.output, ["running", "stopped", "offline"] as const) ? devApollo.output : "offline",
     minidevApollo: minidevApollo.output === "running" ? "running" : "stopped",
+    minidevPlugConfigured: Boolean(process.env.VOICEMONKEY_TOKEN?.trim() && process.env.VOICEMONKEY_DEVICE?.trim()),
     containers: ctrs,
     backupLog: backup,
     coolify: coolifyData,
