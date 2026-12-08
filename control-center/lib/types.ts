@@ -66,9 +66,6 @@ export type Overview = {
   at: string;
 };
 
-export const THEMES = ["samehere", "noir", "spacex", "slate", "porcelain", "alabaster"] as const;
-export type Theme = (typeof THEMES)[number];
-
 // Stopping these takes Coolify, its proxy, or every *.<domain> app down.
 export const CORE_CONTAINERS = [
   "coolify",

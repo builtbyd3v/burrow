@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
 import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
-import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, useRun } from "./bits";
+import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, StatusBadge, StatusFeedback, useRun } from "./bits";
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
 const DEV_TS = process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net";
@@ -23,29 +23,18 @@ const SERVICES = [
 ];
 const KEY_CONTAINERS = ["home-n8n", "home-postgres", "home-ollama", "home-litellm", "coolify-proxy"];
 
-type StatProps = { label: string; value: string; sub?: string };
+type MetricProps = { label: string; value: string; sub?: string; percent: number };
 
-function Stat({ label, value, sub }: StatProps) {
+function MetricCell({ label, value, sub, percent }: MetricProps) {
+  const tone = percent >= 85 ? "bg-bad" : percent >= 70 ? "bg-warn" : "bg-accent";
   return (
-    <div>
-      <p className="text-sm text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
-      {sub && <p className="mt-0.5 text-xs text-muted tabular-nums">{sub}</p>}
-    </div>
-  );
-}
-
-type LoadBarProps = { label: string; value: number };
-
-function LoadBar({ label, value }: LoadBarProps) {
-  const tone = value >= 85 ? "bg-bad" : value >= 70 ? "bg-warn" : "bg-accent";
-  return (
-    <div className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-3 text-xs">
-      <span className="text-muted">{label}</span>
-      <div className="h-1.5 overflow-hidden rounded-full bg-raised">
-        <motion.div className={`h-full rounded-full ${tone}`} initial={{ width: 0 }} animate={{ width: `${value}%` }} transition={{ duration: 1, ease: EXPO }} />
+    <div className="flex flex-col gap-1">
+      <span className="text-xs text-muted">{label}</span>
+      <span className="font-mono text-base font-medium tracking-tight text-fg tabular-nums">{value}</span>
+      {sub && <span className="text-[11px] text-muted tabular-nums">{sub}</span>}
+      <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-raised">
+        <motion.div className={`h-full rounded-full ${tone}`} initial={{ width: 0 }} animate={{ width: `${Math.min(100, percent)}%` }} transition={{ duration: 0.7, ease: EXPO }} />
       </div>
-      <span className="text-right tabular-nums text-muted">{value}%</span>
     </div>
   );
 }
@@ -55,100 +44,151 @@ type ModeConfirmProps = { text: string | null; busy: boolean; onConfirm: () => v
 function ModeConfirm({ text, busy, onConfirm, onCancel }: ModeConfirmProps) {
   return (
     <Reveal open={text !== null}>
-      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-card border border-line bg-raised p-3">
-        <p className="min-w-56 flex-1 text-sm">{text}</p>
-        <Button tone="primary" disabled={busy} onClick={onConfirm}>
-          {busy ? "Switching" : "Switch"}
-        </Button>
-        <Button disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-raised px-3.5 py-2.5">
+        <p className="min-w-44 flex-1 text-xs font-medium text-fg">{text}</p>
+        <div className="flex items-center gap-2">
+          <Button tone="primary" className="h-8 px-3.5 text-xs" disabled={busy} onClick={onConfirm}>
+            {busy ? "Switching…" : "Switch"}
+          </Button>
+          <Button tone="ghost" className="h-8 px-3 text-xs" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
       </div>
     </Reveal>
   );
 }
 
-const MINIDEV_COPY: Record<MiniDevState, string> = {
-  streaming: "Switch MiniDev to Streaming Mode? This stops Docker, Coolify, cloudflared, t3code and Apollo to free RAM for OBS. Control Center and SSH stay up.",
-  coding: "Switch MiniDev to Coding Mode? This restarts Docker, Coolify, cloudflared, t3code and Apollo.",
+const MINIDEV_CONFIRM: Record<MiniDevState, string> = {
+  streaming: "Pause Docker, Coolify, and Apollo for OBS?",
+  coding: "Restart Docker, Coolify, t3code, and Apollo?",
+};
+
+const MINIDEV_LEAD: Record<MiniDevState, [string, string]> = {
+  coding: ["Coding mode.", "Docker, Coolify, and Apollo active."],
+  streaming: ["Streaming mode.", "Docker and Apollo paused for OBS."],
 };
 
 type MiniDevControlProps = { state: MiniDevState | null; reload: () => void };
 
 export function MiniDevControl({ state, reload }: MiniDevControlProps) {
   const [pending, setPending] = useState<MiniDevState | null>(null);
+  const [lastTarget, setLastTarget] = useState<MiniDevState | null>(null);
   const mode = useRun();
 
   async function confirm() {
     if (!pending) return;
-    await mode.go("/api/minidev/mode", { action: pending });
+    const target = pending;
+    setLastTarget(target);
+    await mode.go("/api/minidev/mode", { action: target });
     setPending(null);
     reload();
   }
 
+  const lead = state ? MINIDEV_LEAD[state] : null;
+
   return (
     <div>
+      {lead && (
+        <p className="mb-3.5 text-sm text-muted">
+          <span className="font-medium text-fg">{lead[0]}</span> {lead[1]}
+        </p>
+      )}
       <Segmented
         id="minidev-pill"
         label="MiniDev mode"
         value={state}
+        pending={pending}
+        fullWidth
         disabled={mode.busy}
-        onChange={(v) => v !== state && setPending(v)}
+        onChange={(v) => setPending(v === state ? null : v)}
         options={[
           { value: "coding", label: "Coding" },
           { value: "streaming", label: "Streaming" },
         ]}
       />
-      <ModeConfirm text={pending ? MINIDEV_COPY[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
-      <ResultText result={mode.result} />
+      <ModeConfirm text={pending ? MINIDEV_CONFIRM[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
+      <StatusFeedback
+        result={mode.result}
+        okText={lastTarget ? `Switched to ${lastTarget === "coding" ? "Coding" : "Streaming"}` : undefined}
+      />
     </div>
   );
 }
 
-const DEV_COPY: Record<Exclude<DevState, "offline">, string> = {
-  gaming: "Switch Dev to Gaming Mode? This shuts down WSL2, so Docker, builds and agents on Dev stop.",
-  coding: "Switch Dev to Coding Mode? This ends the gaming session and starts WSL2.",
+const DEV_CONFIRM: Record<Exclude<DevState, "offline">, string> = {
+  gaming: "Shut down WSL2 and Apollo for Gaming?",
+  coding: "End gaming and start WSL2 Coding Mode?",
+};
+
+const DEV_LEAD: Record<DevState, [string, string]> = {
+  offline: ["Zero-idle standby.", "Wake over LAN from MiniDev."],
+  gaming: ["Gaming mode.", "WSL2 and Apollo stopped."],
+  coding: ["Coding mode.", "WSL2, Docker, and GPU ready."],
 };
 
 type DevControlProps = { state: DevState | null; reload: () => void };
 
-// Offline only reflects state: Dev powers off from Windows, and Wake Dev brings it back.
+// Offline shows a clean Wake Dev action instead of disabled mode tabs.
 export function DevControl({ state, reload }: DevControlProps) {
   const [pending, setPending] = useState<Exclude<DevState, "offline"> | null>(null);
+  const [lastTarget, setLastTarget] = useState<Exclude<DevState, "offline"> | "wake" | null>(null);
   const mode = useRun();
   const wake = useRun();
   const offline = state === "offline";
+  const lead = state ? DEV_LEAD[state] : null;
 
   async function confirm() {
     if (!pending) return;
-    await mode.go("/api/dev/mode", { action: pending });
+    const target = pending;
+    setLastTarget(target);
+    await mode.go("/api/dev/mode", { action: target });
     setPending(null);
     reload();
   }
 
+  async function sendWake() {
+    setLastTarget("wake");
+    await wake.go("/api/dev/mode", { action: "wake" });
+    reload();
+  }
+
+  const activeResult = lastTarget === "wake" ? wake.result : (mode.result ?? wake.result);
+  const okText =
+    lastTarget === "wake"
+      ? "Wake packet sent"
+      : lastTarget
+        ? `Switched to ${lastTarget === "coding" ? "Coding" : "Gaming"}`
+        : undefined;
+
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-3">
+      {lead && (
+        <p className="mb-3.5 text-sm text-muted">
+          <span className="font-medium text-fg">{lead[0]}</span> {lead[1]}
+        </p>
+      )}
+      {offline ? (
+        <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
+          {wake.busy ? "Waking Dev…" : "Wake Dev"}
+        </Button>
+      ) : (
         <Segmented
           id="dev-pill"
           label="Dev mode"
-          value={state}
-          disabled={mode.busy}
-          onChange={(v) => v !== "offline" && v !== state && setPending(v)}
+          value={state === "gaming" || state === "coding" ? state : null}
+          pending={pending}
+          fullWidth
+          disabled={mode.busy || !state}
+          onChange={(v) => setPending(v === state ? null : v)}
           options={[
-            { value: "offline", label: "Offline", disabled: true },
-            { value: "gaming", label: "Gaming", disabled: offline },
-            { value: "coding", label: "Coding", disabled: offline },
+            { value: "gaming", label: "Gaming" },
+            { value: "coding", label: "Coding" },
           ]}
         />
-        {offline && (
-          <Button tone="primary" disabled={wake.busy} onClick={() => wake.go("/api/dev/mode", { action: "wake" }).then(reload)}>
-            {wake.busy ? "Waking" : "Wake Dev"}
-          </Button>
-        )}
-      </div>
-      <ModeConfirm text={pending ? DEV_COPY[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
-      <ResultText result={mode.result ?? wake.result} />
+      )}
+      <ModeConfirm text={pending ? DEV_CONFIRM[pending] : null} busy={mode.busy} onConfirm={confirm} onCancel={() => setPending(null)} />
+      <StatusFeedback result={activeResult} okText={okText} />
     </div>
   );
 }
@@ -197,52 +237,62 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
 const APOLLO_HOST = { minidev: TS, dev: DEV_TS } as const;
 // Dev offline is its normal zero-idle state, not a fault.
 const APOLLO_DOT = { running: "ok", stopped: "off", offline: "off" } as const;
+const APOLLO_LABEL = { running: "Apollo running", stopped: "Apollo stopped", offline: "Apollo off" } as const;
 
-type ApolloPillProps = { state: ApolloState | null };
+type StreamFooterProps = { host: keyof typeof APOLLO_HOST; apollo: ApolloState | null; online?: boolean; extra?: ReactNode; feedback?: ReactNode };
 
-function ApolloPill({ state }: ApolloPillProps) {
-  return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-line bg-raised px-2.5 py-1 text-xs text-muted">
-      <Dot state={state ? APOLLO_DOT[state] : "off"} />
-      Apollo {state ?? "checking"}
-    </span>
-  );
-}
-
-type StreamBarProps = { host: keyof typeof APOLLO_HOST; apollo: ApolloState | null; children?: ReactNode };
-
-// Native Moonlight stream: burrow:// opens the Mac helper, edge to edge.
-function StreamBar({ host, apollo, children }: StreamBarProps) {
+// Native Moonlight stream uses burrow:// (Mac only), so hide Stream on touch/iOS devices.
+function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFooterProps) {
   return (
     <div className="mt-5 border-t border-line pt-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <LinkButton tone="primary" href={`burrow://stream/${host}`} newTab={false}>Stream</LinkButton>
-        {children}
-        <LinkButton href={`https://${APOLLO_HOST[host]}:47990`}>Apollo Settings</LinkButton>
-        <span className="ml-auto">
-          <ApolloPill state={apollo} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-2 text-xs text-muted">
+          <Dot state={apollo ? APOLLO_DOT[apollo] : "off"} />
+          {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
         </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <LinkButton tone="quiet" href={`burrow://stream/${host}`} newTab={false} className="hidden h-8 px-3.5 text-xs [@media(hover:hover)]:inline-flex">
+            Stream
+          </LinkButton>
+          {extra}
+          {online && (
+            <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-8 px-3 text-xs">
+              Settings
+            </LinkButton>
+          )}
+        </div>
       </div>
+      {feedback}
     </div>
   );
 }
 
-type ApolloToggleProps = { state: ApolloState | null; reload: () => void };
-
-function ApolloToggle({ state, reload }: ApolloToggleProps) {
+function DevStreamFooter({ apollo, online, reload }: { apollo: ApolloState | null; online: boolean; reload: () => void }) {
+  const [lastAction, setLastAction] = useState<"start" | "stop" | null>(null);
   const act = useRun();
-  const running = state === "running";
+  const running = apollo === "running";
+
+  async function toggle() {
+    const next = running ? "stop" : "start";
+    setLastAction(next);
+    await act.go("/api/dev/apollo", { action: next });
+    reload();
+  }
+
   return (
-    <>
-      <Button disabled={act.busy || !state || state === "offline"} onClick={() => act.go("/api/dev/apollo", { action: running ? "stop" : "start" }).then(reload)}>
-        {act.busy ? (running ? "Stopping" : "Starting") : running ? "Stop Apollo" : "Start Apollo"}
-      </Button>
-      {act.result && (
-        <div className="order-last basis-full">
-          <ResultText result={act.result} />
-        </div>
-      )}
-    </>
+    <StreamFooter
+      host="dev"
+      apollo={apollo}
+      online={online}
+      extra={
+        apollo && apollo !== "offline" ? (
+          <Button tone="quiet" className="h-8 px-3.5 text-xs" disabled={act.busy} onClick={toggle}>
+            {act.busy ? (running ? "Stopping…" : "Starting…") : running ? "Stop Apollo" : "Start Apollo"}
+          </Button>
+        ) : null
+      }
+      feedback={<StatusFeedback result={act.result} okText={lastAction === "stop" ? "Apollo stopped" : "Apollo started"} />}
+    />
   );
 }
 
@@ -252,63 +302,40 @@ export function OverviewView({ data, reload }: ViewProps) {
   const miniMode = data?.minidevMode?.state ?? null;
   const dev = data?.dev?.state ?? null;
   const key = (data?.containers ?? []).filter((c) => KEY_CONTAINERS.includes(c.name));
+  const miniBadge = miniMode === "streaming" ? { state: "warn" as const, label: "Streaming" } : miniMode === "coding" ? { state: "ok" as const, label: "Coding" } : { state: "off" as const, label: "Checking" };
+  const devBadge = dev === "coding" ? { state: "ok" as const, label: "Coding" } : dev === "gaming" ? { state: "warn" as const, label: "Gaming" } : { state: "off" as const, label: dev ? "Offline" : "Checking" };
+
   return (
-    <div className="grid gap-4 lg:grid-cols-5">
-      <Card
-        title="MiniDev 24/7"
-        aside={<span className="text-xs capitalize text-muted">{miniMode ? `${miniMode} · RTX 3060 Ti` : "RTX 3060 Ti"}</span>}
-        className="lg:col-span-3"
-      >
-        <div className="mb-5">
-          <MiniDevControl state={miniMode} reload={reload} />
-        </div>
+    <div className="grid gap-4 lg:grid-cols-6">
+      <Card title="MiniDev" aside={<StatusBadge state={miniBadge.state} label={miniBadge.label} />} className="flex flex-col lg:col-span-3">
+        <MiniDevControl state={miniMode} reload={reload} />
         {h ? (
-          <>
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
-              <Stat label="RAM free" value={gb(h.ram.available)} sub={`of ${gb(h.ram.total)}`} />
-              <Stat label="SSD C:" value={gb(h.diskC.avail)} sub={`free, ${h.diskC.pct}% used`} />
-              <Stat
-                label="3060 Ti"
-                value={h.gpu ? `${h.gpu.temp}°C` : "n/a"}
-                sub={h.gpu ? `VRAM ${(h.gpu.vram_used_mib / 1024).toFixed(1)} / ${(h.gpu.vram_total_mib / 1024).toFixed(0)} GB` : undefined}
-              />
-            </div>
-            <div className="mt-6 grid gap-2.5">
-              <LoadBar label="RAM" value={pct(h.ram.used, h.ram.total)} />
-              <LoadBar label="VRAM" value={h.gpu ? pct(h.gpu.vram_used_mib, h.gpu.vram_total_mib) : 0} />
-              <LoadBar label="SSD C:" value={h.diskC.pct} />
-            </div>
-          </>
+          <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
+            <MetricCell label="RAM free" value={gb(h.ram.available)} sub={`of ${gb(h.ram.total)}`} percent={pct(h.ram.used, h.ram.total)} />
+            <MetricCell label="SSD C:" value={gb(h.diskC.avail)} sub={`${h.diskC.pct}% used`} percent={h.diskC.pct} />
+            <MetricCell
+              label="3060 Ti"
+              value={h.gpu ? `${h.gpu.temp}°C` : "n/a"}
+              sub={h.gpu ? `${(h.gpu.vram_used_mib / 1024).toFixed(1)} / ${(h.gpu.vram_total_mib / 1024).toFixed(0)} GB` : undefined}
+              percent={h.gpu ? pct(h.gpu.vram_used_mib, h.gpu.vram_total_mib) : 0}
+            />
+          </div>
         ) : (
-          <p className="text-sm text-muted">{data ? "Host metrics unavailable." : "Loading"}</p>
+          <p className="mt-4 text-sm text-muted">{data ? "Host metrics unavailable." : "Loading metrics…"}</p>
         )}
-        <StreamBar host="minidev" apollo={data?.minidevApollo ?? null} />
+        <div className="mt-auto">
+          <StreamFooter host="minidev" apollo={data?.minidevApollo ?? null} />
+        </div>
       </Card>
 
-      <Card title="Dev 4070 Ti" aside={<span className="text-xs capitalize text-muted">{dev ?? "checking"}</span>} className="lg:col-span-2">
+      <Card title="Dev" aside={<StatusBadge state={devBadge.state} label={devBadge.label} />} className="flex flex-col lg:col-span-3">
         <DevControl state={dev} reload={reload} />
-        <StreamBar host="dev" apollo={data?.devApollo ?? null}>
-          <ApolloToggle state={data?.devApollo ?? null} reload={reload} />
-        </StreamBar>
-        <p className="mt-3 text-xs text-muted">Stream wakes Dev and starts Apollo. Apollo stays up until you stop it or switch to Gaming Mode.</p>
+        <div className="mt-auto">
+          <DevStreamFooter apollo={data?.devApollo ?? null} online={dev !== null && dev !== "offline"} reload={reload} />
+        </div>
       </Card>
 
-      <Card title="Backup to Dev D:" className="lg:col-span-2">
-        <p className="text-sm text-muted">Postgres dumps and restic snapshot over SFTP. Needs MiniDev and Dev in Coding Mode.</p>
-        <Button tone="primary" className="mt-4" disabled={backup.busy || dev !== "coding" || miniMode === "streaming"} onClick={() => backup.go("/api/backup").then(reload)}>
-          {backup.busy ? "Backing up" : "Back up now"}
-        </Button>
-        <ResultText result={backup.result} />
-        {!backup.result && data?.backupLog.length ? (
-          <ul className="mt-4 grid gap-1 text-xs text-muted">
-            {data.backupLog.slice(-3).map((l, i) => (
-              <li key={i} className="truncate">{l}</li>
-            ))}
-          </ul>
-        ) : null}
-      </Card>
-
-      <Card title="Services" className="lg:col-span-3">
+      <Card title="Services" className="lg:col-span-4">
         <div className="flex flex-wrap gap-2">
           {SERVICES.map((s) => (
             <LinkButton key={s.label} href={s.href}>{s.label}</LinkButton>
@@ -316,9 +343,22 @@ export function OverviewView({ data, reload }: ViewProps) {
         </div>
       </Card>
 
-      <Card title="Key containers" className="lg:col-span-5">
+      <Card title="Backup to Dev D:" className="lg:col-span-2">
+        <p className="text-sm text-muted">
+          <span className="font-medium text-fg">Restic snapshot.</span> Needs both PCs in Coding Mode.
+        </p>
+        <Button tone="primary" className="mt-4" disabled={backup.busy || dev !== "coding" || miniMode === "streaming"} onClick={() => backup.go("/api/backup").then(reload)}>
+          {backup.busy ? "Backing up…" : "Back up now"}
+        </Button>
+        <StatusFeedback result={backup.result} okText="Backup complete" />
+        {!backup.result && data?.backupLog.length ? (
+          <p className="mt-3 truncate text-xs text-muted">{data.backupLog[data.backupLog.length - 1]}</p>
+        ) : null}
+      </Card>
+
+      <Card title="Key containers" className="lg:col-span-6">
         {miniMode === "streaming" && key.length === 0 ? (
-          <p className="text-sm text-muted">Containers are stopped in Streaming Mode.</p>
+          <p className="text-sm text-muted">Containers are paused in Streaming Mode.</p>
         ) : (
           <ul>
             {key.map((c) => (
@@ -370,7 +410,7 @@ export function ServicesView({ data, reload }: ViewProps) {
   );
 }
 
-const input = "h-10 w-full rounded-ctl border border-line bg-bg px-3 text-sm text-fg placeholder:text-muted/70 transition-colors duration-200 focus:border-accent focus:outline-none";
+const input = "h-10 w-full rounded-input border border-line bg-track px-3.5 text-sm text-fg placeholder:text-muted/70 transition-colors duration-150 ease-expo focus:border-accent focus:outline-none";
 
 const PACK_LABEL: Record<string, string> = { railpack: "Railpack", nixpacks: "Nixpacks", dockerfile: "Dockerfile", static: "Static" };
 const EDIT_FIELDS = ["subdomain", "git_branch", "build_pack", "ports_exposes", "base_directory", "build_command", "start_command"] as const;
@@ -557,7 +597,7 @@ function RepoPicker({ data, selected, onPick }: RepoPickerProps) {
   return (
     <div className="grid gap-2">
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} placeholder={`Search ${data.repos.length} repos`} aria-label="Search repositories" className={input} />
-      <ul role="listbox" aria-label="Repositories" className="max-h-[220px] overflow-y-auto rounded-ctl border border-line bg-bg">
+      <ul role="listbox" aria-label="Repositories" className="max-h-[220px] overflow-y-auto rounded-input border border-line bg-track">
         {shown.map((r) => {
           const on = r.fullName === selected;
           return (

@@ -4,8 +4,8 @@ import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiResult } from "@/lib/types";
 
-export const EXPO = [0.16, 1, 0.3, 1] as const;
-export const SPRING = { type: "spring", stiffness: 520, damping: 42, mass: 0.9 } as const;
+export const EXPO = [0.22, 1, 0.36, 1] as const;
+export const SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 0.85 } as const;
 
 export function BlurTitle({ text, className = "" }: { text: string; className?: string }) {
   const reduce = useReducedMotion();
@@ -16,9 +16,9 @@ export function BlurTitle({ text, className = "" }: { text: string; className?: 
           key={i}
           aria-hidden
           className="inline-block whitespace-pre"
-          initial={reduce ? false : { opacity: 0, filter: "blur(10px)", y: 6 }}
+          initial={reduce ? false : { opacity: 0, filter: "blur(8px)", y: 5 }}
           animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-          transition={{ duration: 0.9, ease: EXPO, delay: 0.08 * i }}
+          transition={{ duration: 0.55, ease: EXPO, delay: 0.05 * i }}
         >
           {w}{" "}
         </motion.span>
@@ -27,35 +27,46 @@ export function BlurTitle({ text, className = "" }: { text: string; className?: 
   );
 }
 
-type ButtonProps = HTMLMotionProps<"button"> & { tone?: "primary" | "quiet" | "danger" };
+type ButtonTone = "primary" | "quiet" | "ghost" | "danger";
+type ButtonProps = HTMLMotionProps<"button"> & { tone?: ButtonTone };
+
+const BUTTON_TONES: Record<ButtonTone, string> = {
+  primary: "border-transparent bg-accent text-on-accent font-semibold hover:brightness-110",
+  quiet: "border-line bg-raised/90 text-fg hover:border-fg/20 hover:bg-raised",
+  ghost: "border-transparent bg-transparent text-muted hover:bg-raised/70 hover:text-fg",
+  danger: "border-bad/30 bg-bad/10 text-bad hover:border-bad/55 hover:bg-bad/15",
+};
 
 export function Button({ tone = "quiet", className = "", ...props }: ButtonProps) {
-  const tones = {
-    primary: "border-[var(--btn-border)] bg-[var(--btn-bg)] text-[var(--btn-fg)] hover:brightness-110",
-    quiet: "border-line bg-raised text-fg hover:border-muted/40",
-    danger: "border-line bg-raised text-bad hover:border-bad/40",
-  };
   return (
     <motion.button
-      whileTap={{ scale: 0.97 }}
-      className={`inline-flex h-9 items-center justify-center gap-2 rounded-ctl border px-3.5 text-sm font-medium transition-[border-color,filter,opacity] duration-200 ease-expo disabled:pointer-events-none disabled:opacity-40 ${tones[tone]} ${className}`}
+      whileTap={{ scale: 0.96 }}
+      className={`inline-flex h-9 items-center justify-center gap-2 rounded-ctl border px-4 text-sm font-medium transition-[background-color,border-color,color,filter,opacity] duration-150 ease-expo disabled:pointer-events-none disabled:opacity-40 ${BUTTON_TONES[tone]} ${className}`}
       {...props}
     />
   );
 }
 
-export function LinkButton({ href, children, newTab = true, tone = "quiet" }: { href: string; children: ReactNode; newTab?: boolean; tone?: "primary" | "quiet" }) {
-  const tones = {
-    primary: "border-[var(--btn-border)] bg-[var(--btn-bg)] text-[var(--btn-fg)] hover:brightness-110",
-    quiet: "border-line bg-raised text-fg hover:border-muted/40",
-  };
+export function LinkButton({
+  href,
+  children,
+  newTab = true,
+  tone = "quiet",
+  className = "",
+}: {
+  href: string;
+  children: ReactNode;
+  newTab?: boolean;
+  tone?: "primary" | "quiet" | "ghost";
+  className?: string;
+}) {
   return (
     <motion.a
-      whileTap={{ scale: 0.97 }}
+      whileTap={{ scale: 0.96 }}
       href={href}
       target={newTab ? "_blank" : undefined}
       rel="noreferrer"
-      className={`inline-flex h-9 items-center rounded-ctl border px-3.5 text-sm font-medium transition-[border-color,filter] duration-200 ease-expo ${tones[tone]}`}
+      className={`inline-flex h-9 items-center justify-center rounded-ctl border px-4 text-sm font-medium transition-[background-color,border-color,color,filter] duration-150 ease-expo ${BUTTON_TONES[tone]} ${className}`}
     >
       {children}
     </motion.a>
@@ -66,8 +77,8 @@ export function Card({ title, aside, children, className = "" }: { title?: strin
   return (
     <section className={`rounded-card border border-line bg-surface p-5 ${className}`}>
       {title && (
-        <header className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
+        <header className="mb-3.5 flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold tracking-[-0.02em] text-fg">{title}</h2>
           {aside}
         </header>
       )}
@@ -77,45 +88,64 @@ export function Card({ title, aside, children, className = "" }: { title?: strin
 }
 
 export function Dot({ state }: { state: "ok" | "warn" | "bad" | "off" }) {
-  const c = { ok: "bg-ok", warn: "bg-warn", bad: "bg-bad", off: "bg-muted/40" }[state];
+  const c = { ok: "bg-ok", warn: "bg-warn", bad: "bg-bad", off: "bg-muted/45" }[state];
   return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${c}`} />;
+}
+
+export function StatusBadge({ state, label }: { state: "ok" | "warn" | "bad" | "off"; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-2 rounded-full border border-line bg-raised px-3 py-1 text-xs font-medium text-fg">
+      <Dot state={state} />
+      {label}
+    </span>
+  );
 }
 
 export function Segmented<T extends string>({
   id,
   options,
   value,
+  pending = null,
   onChange,
   disabled,
+  fullWidth = false,
   label,
 }: {
   id: string;
   options: readonly { value: T; label: string; disabled?: boolean }[];
   value: T | null;
+  pending?: T | null;
   onChange: (v: T) => void;
   disabled?: boolean;
+  fullWidth?: boolean;
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-ctl border border-line bg-raised p-1">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={`${fullWidth ? "grid w-full grid-flow-col auto-cols-fr" : "inline-flex"} gap-1 rounded-ctl border border-line bg-track p-1`}
+    >
       {options.map((o) => {
         const active = o.value === value;
+        const isPending = !active && o.value === pending;
         return (
           <button
             key={o.value}
+            type="button"
             role="radio"
             aria-checked={active}
             disabled={disabled || o.disabled}
             onClick={() => onChange(o.value)}
-            className={`relative h-8 rounded-[calc(var(--r-ctl)-3px)] px-3.5 text-sm font-medium transition-colors duration-200 disabled:cursor-not-allowed ${active ? "text-[var(--btn-fg)]" : "text-muted hover:text-fg disabled:hover:text-muted"}`}
+            className={`relative h-9 rounded-full px-4 text-sm font-medium transition-colors duration-150 ease-expo disabled:cursor-not-allowed sm:h-8 ${
+              active
+                ? "font-semibold text-bg"
+                : isPending
+                  ? "bg-accent/15 text-fg ring-1 ring-inset ring-accent/55"
+                  : "text-muted hover:text-fg disabled:hover:text-muted"
+            }`}
           >
-            {active && (
-              <motion.span
-                layoutId={id}
-                transition={SPRING}
-                className="absolute inset-0 rounded-[inherit] border border-[var(--btn-border)] bg-[var(--btn-bg)]"
-              />
-            )}
+            {active && <motion.span layoutId={id} transition={SPRING} className="absolute inset-0 rounded-full bg-fg" />}
             <span className="relative">{o.label}</span>
           </button>
         );
@@ -129,10 +159,10 @@ export function Reveal({ open, children }: { open: boolean; children: ReactNode 
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.45, ease: EXPO }}
+          initial={{ height: 0, opacity: 0, y: 4 }}
+          animate={{ height: "auto", opacity: 1, y: 0 }}
+          exit={{ height: 0, opacity: 0, y: 2 }}
+          transition={{ duration: 0.28, ease: EXPO }}
           className="overflow-hidden"
         >
           {children}
@@ -148,7 +178,7 @@ export function LogText({ text }: { text: string }) {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [text]);
   return (
-    <pre ref={ref} className="log mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-card border border-line bg-bg p-3 text-[12px] leading-relaxed text-muted">
+    <pre ref={ref} className="log mt-2.5 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-[12px] border border-line bg-track p-3 text-[12px] leading-relaxed text-muted">
       {text || "(no output)"}
     </pre>
   );
@@ -200,6 +230,60 @@ export function useRun() {
     }
   }
   return { busy, result, go, clear: () => setResult(null) };
+}
+
+function CheckIcon() {
+  return (
+    <motion.svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.28, ease: EXPO }}
+      className="shrink-0 text-ok"
+    >
+      <path d="M3.5 8.5L6.5 11.5L12.5 5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+    </motion.svg>
+  );
+}
+
+export function StatusFeedback({ result, okText }: { result: ApiResult | null; okText?: string }) {
+  const [showLog, setShowLog] = useState(false);
+  if (!result) return null;
+  const label = result.ok ? (okText ?? result.message ?? "Done") : (result.error ?? `Failed (exit ${result.exitCode ?? "?"})`);
+  const hasOutput = Boolean(result.output?.trim());
+  return (
+    <div className="mt-3">
+      <motion.div
+        initial={{ opacity: 0, y: 5 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: EXPO }}
+        className="flex items-center justify-between gap-3 rounded-full border border-line bg-track px-3.5 py-1.5 text-xs"
+      >
+        <span className={`inline-flex items-center gap-2 font-medium ${result.ok ? "text-ok" : "text-bad"}`}>
+          {result.ok ? <CheckIcon /> : <Dot state="bad" />}
+          {label}
+        </span>
+        {hasOutput && (
+          <button
+            type="button"
+            onClick={() => setShowLog((v) => !v)}
+            className="text-muted transition-colors duration-150 hover:text-fg"
+          >
+            {showLog ? "Hide details" : "Details"}
+          </button>
+        )}
+      </motion.div>
+      {hasOutput && (
+        <Reveal open={showLog}>
+          <LogText text={result.output ?? ""} />
+        </Reveal>
+      )}
+    </div>
+  );
 }
 
 export function ResultText({ result }: { result: ApiResult | null }) {
