@@ -62,7 +62,7 @@ trap cleanup EXIT
 # Pull Control Center password + optional Voice Monkey creds from MiniDev without printing them.
 ssh -o BatchMode=yes -o ConnectTimeout=8 minidev-docker \
   'grep -E "^(CONTROL_CENTER_PASSWORD|VOICEMONKEY_TOKEN|VOICEMONKEY_DEVICE)=" ~/cloud/.env 2>/dev/null || true' \
-  | python3 - "$HOST" "$SECRETS_FILE" <<'PY'
+  | python3 -c '
 import json, os, sys
 host, out = sys.argv[1], sys.argv[2]
 vals = {}
@@ -70,17 +70,23 @@ for line in sys.stdin:
     line = line.strip()
     if "=" in line and not line.startswith("#"):
         k, v = line.split("=", 1)
-        vals[k] = v.strip().strip('"').strip("'")
+        vals[k] = v.strip().strip("\"").strip("\x27")
+if not vals.get("CONTROL_CENTER_PASSWORD"):
+    sys.stderr.write("ERROR: failed to read CONTROL_CENTER_PASSWORD from MiniDev ~/cloud/.env\n")
+    sys.exit(1)
 payload = {
     "controlCenterURL": f"https://{host}",
-    "password": vals.get("CONTROL_CENTER_PASSWORD", ""),
+    "password": vals["CONTROL_CENTER_PASSWORD"],
     "voiceMonkeyToken": vals.get("VOICEMONKEY_TOKEN", ""),
     "voiceMonkeyDevice": vals.get("VOICEMONKEY_DEVICE", ""),
 }
 with open(out, "w") as f:
     json.dump(payload, f)
 os.chmod(out, 0o600)
-PY
+print("Bundled secrets: password=%dch, vm_token=%dch, vm_device=%dch" % (
+    len(payload["password"]), len(payload["voiceMonkeyToken"]), len(payload["voiceMonkeyDevice"])
+))
+' "$HOST" "$SECRETS_FILE"
 
 swift "$SRC/make-icon.swift" "$SRC/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 (cd "$SRC" && xcodegen generate --quiet)
@@ -112,5 +118,5 @@ if [[ $DO_INSTALL -eq 1 ]]; then
 fi
 
 if [[ $DO_LAUNCH -eq 1 ]]; then
-  xcrun devicectl device process launch --device "$DEVICE_ID" "$BUNDLE_ID" || true
+  xcrun devicectl device process launch --terminate-existing --device "$DEVICE_ID" "$BUNDLE_ID" || true
 fi
