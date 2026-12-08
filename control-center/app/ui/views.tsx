@@ -8,7 +8,7 @@ import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Seg
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
 const DEV_TS = process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net";
-const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
+const gb = (bytes: number) => (bytes >= 2 ** 40 ? `${(bytes / 2 ** 40).toFixed(1)} TB` : `${(bytes / 2 ** 30).toFixed(1)} GB`);
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 
 type ViewProps = { data: Overview | null; reload: () => void };
@@ -299,6 +299,7 @@ function DevStreamFooter({ apollo, online, reload }: { apollo: ApolloState | nul
 export function OverviewView({ data, reload }: ViewProps) {
   const backup = useRun();
   const h = data?.host;
+  const dh = data?.devHost;
   const miniMode = data?.minidevMode?.state ?? null;
   const dev = data?.dev?.state ?? null;
   const key = (data?.containers ?? []).filter((c) => KEY_CONTAINERS.includes(c.name));
@@ -330,6 +331,18 @@ export function OverviewView({ data, reload }: ViewProps) {
 
       <Card title="Dev" aside={<StatusBadge state={devBadge.state} label={devBadge.label} />} className="flex flex-col lg:col-span-3">
         <DevControl state={dev} reload={reload} />
+        {dev && dev !== "offline" && dh ? (
+          <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
+            <MetricCell label="RAM free" value={gb(dh.ram.available)} sub={`of ${gb(dh.ram.total)}`} percent={pct(dh.ram.used, dh.ram.total)} />
+            <MetricCell label="SSD C:" value={gb(dh.diskC.avail)} sub={`${dh.diskC.pct}% used`} percent={dh.diskC.pct} />
+            <MetricCell
+              label="4070 Ti"
+              value={dh.gpu ? `${dh.gpu.temp}°C` : "n/a"}
+              sub={dh.gpu ? `${(dh.gpu.vram_used_mib / 1024).toFixed(1)} / ${(dh.gpu.vram_total_mib / 1024).toFixed(0)} GB` : undefined}
+              percent={dh.gpu ? pct(dh.gpu.vram_used_mib, dh.gpu.vram_total_mib) : 0}
+            />
+          </div>
+        ) : null}
         <div className="mt-auto">
           <DevStreamFooter apollo={data?.devApollo ?? null} online={dev !== null && dev !== "offline"} reload={reload} />
         </div>

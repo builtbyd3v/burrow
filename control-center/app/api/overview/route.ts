@@ -46,13 +46,18 @@ export const GET = withAuth(async () => {
   const devApolloP = run(`${SCRIPTS}/dev-apollo.sh`, ["status"], 6_000);
   const minidevApolloP = run(`${SCRIPTS}/dev-apollo.sh`, ["status", "minidev"], 3_000);
   const backupP = backupLog();
-  const miniModeRes = await run(`${SCRIPTS}/minidev-mode.sh`, ["status"], 5_000);
-  const minidevMode = miniModeRes.ok ? (parseJson(miniModeRes.output) as MiniDevStatus | null) : null;
-  const streaming = minidevMode?.state === "streaming";
-
-  const [host, dev, devApollo, minidevApollo, backup, dockerPart] = await Promise.all([
-    hostP,
+  const [miniModeRes, dev] = await Promise.all([
+    run(`${SCRIPTS}/minidev-mode.sh`, ["status"], 5_000),
     devP,
+  ]);
+  const minidevMode = miniModeRes.ok ? (parseJson(miniModeRes.output) as MiniDevStatus | null) : null;
+  const devStatus = dev.ok ? (parseJson(dev.output) as DevStatus | null) : null;
+  const streaming = minidevMode?.state === "streaming";
+  const devHostP = devStatus && devStatus.state !== "offline" ? run(`${SCRIPTS}/dev-metrics.sh`, [], 8_000) : Promise.resolve(null);
+
+  const [host, devHost, devApollo, minidevApollo, backup, dockerPart] = await Promise.all([
+    hostP,
+    devHostP,
     devApolloP,
     minidevApolloP,
     backupP,
@@ -85,8 +90,9 @@ export const GET = withAuth(async () => {
 
   const body: Overview = {
     host: host.ok ? (parseJson(host.output) as HostMetrics | null) : null,
+    devHost: devHost?.ok ? (parseJson(devHost.output) as HostMetrics | null) : null,
     minidevMode,
-    dev: dev.ok ? (parseJson(dev.output) as DevStatus | null) : null,
+    dev: devStatus,
     devApollo: oneOf(devApollo.output, ["running", "stopped", "offline"] as const) ? devApollo.output : "offline",
     minidevApollo: minidevApollo.output === "running" ? "running" : "stopped",
     containers: ctrs,

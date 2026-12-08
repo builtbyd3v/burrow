@@ -56,6 +56,7 @@ export type Named = { uuid: string; name: string };
 
 export type Overview = {
   host: HostMetrics | null;
+  devHost: HostMetrics | null;
   minidevMode: MiniDevStatus | null;
   dev: DevStatus | null;
   devApollo: ApolloState;
