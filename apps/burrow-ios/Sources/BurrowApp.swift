@@ -15,8 +15,18 @@ private extension Color {
     static let burrowBad = Color(red: 239 / 255, green: 100 / 255, blue: 97 / 255)
 }
 
+/// The Control Center stays portrait on iPhone; only the web stream view turns landscape.
+final class OrientationDelegate: NSObject, UIApplicationDelegate {
+    static var landscape = false
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        return Self.landscape ? .landscape : .portrait
+    }
+}
+
 @main
 struct BurrowApp: App {
+    @UIApplicationDelegateAdaptor(OrientationDelegate.self) private var orientation
     @StateObject private var store = BurrowStore()
 
     var body: some Scene {
@@ -350,6 +360,7 @@ private struct ControlCenterWebView: UIViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
         cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []   // the web stream's video starts without a second tap
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
         let bg = UIColor(red: 10 / 255, green: 10 / 255, blue: 10 / 255, alpha: 1)
@@ -401,10 +412,20 @@ private struct ControlCenterWebView: UIViewRepresentable {
             decisionHandler(route(url) ? .allow : .cancel)
         }
 
+        // window.open: the web stream (MiniDev :3050) gets a full-screen in-app view that shares cookies, so its login
+        // carries over. Everything else loads in place or goes to Safari.
         @MainActor
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = action.request.url, route(url) { webView.load(action.request) }
+            guard let url = action.request.url else { return nil }
+            if url.scheme == "https" && url.host == store.controlCenterURL.host && url.port == 3050,
+               var top = webView.window?.rootViewController {
+                while let next = top.presentedViewController { top = next }
+                let stream = WebStreamController(configuration: configuration)
+                top.present(stream, animated: true)
+                return stream.webView
+            }
+            if route(url) { webView.load(action.request) }
             return nil
         }
 
@@ -443,5 +464,60 @@ private struct ControlCenterWebView: UIViewRepresentable {
             if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }
             controller.markOffline(error.localizedDescription)
         }
+    }
+}
+
+/// Full-screen web stream page opened by the bridge's window.open. Close ends the page, and with it the stream.
+final class WebStreamController: UIViewController {
+    let webView: WKWebView
+
+    init(configuration: WKWebViewConfiguration) {
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .fullScreen
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        let close = UIButton(type: .close, primaryAction: UIAction { [weak self] _ in
+            self?.webView.loadHTMLString("", baseURL: nil)
+            self?.rotate(landscape: false)
+            self?.dismiss(animated: true)
+        })
+        close.overrideUserInterfaceStyle = .dark
+        close.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(close)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),   // landscape: clear of the Dynamic Island
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        rotate(landscape: true)
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        OrientationDelegate.landscape ? .landscape : .portrait
+    }
+
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    private func rotate(landscape: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
+        OrientationDelegate.landscape = landscape
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        presentingViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait))
     }
 }

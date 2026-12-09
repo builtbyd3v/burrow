@@ -75,7 +75,7 @@ export function Dashboard() {
           <button
             type="button"
             onClick={logout}
-            className="h-9 rounded-full border border-line bg-surface px-4 text-xs font-medium text-muted transition-colors duration-150 ease-expo hover:border-fg/20 hover:text-fg"
+            className="h-9 rounded-full border border-line bg-surface px-4 text-xs font-medium text-muted transition-[color,background-color,border-color,transform] active:scale-[0.96] duration-150 ease-expo hover:border-fg/20 hover:text-fg"
           >
             Sign out
           </button>
@@ -89,7 +89,7 @@ export function Dashboard() {
                 type="button"
                 onClick={() => setTab(t)}
                 aria-current={tab === t ? "page" : undefined}
-                className={`relative h-9 rounded-full px-4 text-sm font-medium transition-colors duration-150 ease-expo ${tab === t ? "font-semibold text-bg" : "text-muted hover:text-fg"}`}
+                className={`relative h-9 rounded-full px-4 text-sm font-medium transition-[color,background-color,border-color,transform] active:scale-[0.96] duration-150 ease-expo ${tab === t ? "cursor-default font-semibold text-bg" : "text-muted hover:text-fg"}`}
               >
                 {tab === t && <motion.span layoutId="tab-pill" transition={SPRING} className="absolute inset-0 rounded-full bg-fg" />}
                 <span className="relative">{t}</span>

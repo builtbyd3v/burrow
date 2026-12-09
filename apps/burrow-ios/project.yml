@@ -16,7 +16,7 @@ settings:
     INFOPLIST_KEY_UILaunchScreen_UIColorName: LaunchBg
     INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
     INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
-    INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+    INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Burrow connects to your home servers over Tailscale and LAN."
     CODE_SIGN_STYLE: Automatic

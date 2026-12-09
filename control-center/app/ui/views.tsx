@@ -1,14 +1,13 @@
 "use client";
 
 import { motion } from "motion/react";
-import { useEffect, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
-import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
-import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
-import { WebStream } from "./web-stream";
+import { CORE_CONTAINERS, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
+import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, ModeConfirm, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
+import { Streams } from "./web-stream";
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
-const DEV_TS = process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net";
 const gb = (bytes: number) => (bytes >= 2 ** 40 ? `${(bytes / 2 ** 40).toFixed(1)} TB` : `${(bytes / 2 ** 30).toFixed(1)} GB`);
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 
@@ -37,26 +36,6 @@ function MetricCell({ label, value, sub, percent }: MetricProps) {
         <motion.div className={`h-full rounded-full ${tone}`} initial={{ width: 0 }} animate={{ width: `${Math.min(100, percent)}%` }} transition={{ duration: 0.7, ease: EXPO }} />
       </div>
     </div>
-  );
-}
-
-type ModeConfirmProps = { text: string | null; busy: boolean; confirmLabel?: string; busyLabel?: string; onConfirm: () => void; onCancel: () => void };
-
-function ModeConfirm({ text, busy, confirmLabel = "Switch", busyLabel = "Switching…", onConfirm, onCancel }: ModeConfirmProps) {
-  return (
-    <Reveal open={text !== null}>
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-raised px-3.5 py-2.5">
-        <p className="min-w-44 flex-1 text-xs font-medium text-fg">{text}</p>
-        <div className="flex items-center gap-2">
-          <Button tone="primary" className="h-8 px-3.5 text-xs" disabled={busy} onClick={onConfirm}>
-            {busy ? busyLabel : confirmLabel}
-          </Button>
-          <Button tone="ghost" className="h-8 px-3 text-xs" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    </Reveal>
   );
 }
 
@@ -211,151 +190,8 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
   );
 }
 
-const APOLLO_HOST = { minidev: TS, dev: DEV_TS } as const;
-// Dev offline is its normal zero-idle state, not a fault.
-const APOLLO_DOT = { streaming: "ok", running: "off", stopped: "off", offline: "off" } as const;
-const APOLLO_LABEL = { streaming: "Streaming", running: "Not streaming", stopped: "Apollo stopped", offline: "Apollo off" } as const;
-
-type StreamFooterProps = {
-  host: keyof typeof APOLLO_HOST;
-  apollo: ApolloState | null;
-  privateOn: boolean;
-  reload: () => void;
-  online?: boolean;
-  extra?: ReactNode;
-  feedback?: ReactNode;
-};
-
-// Per-browser "End on leave" tick. localStorage can throw (private mode), so it falls back to off.
-const leaveKey = (host: string) => `burrow:end-on-leave:${host}`;
-const leaveListeners = new Set<() => void>();
-function readLeave(host: string) {
-  try {
-    return localStorage.getItem(leaveKey(host)) === "1";
-  } catch {
-    return false;
-  }
-}
-function useEndOnLeave(host: string) {
-  const value = useSyncExternalStore(
-    (cb) => {
-      leaveListeners.add(cb);
-      return () => leaveListeners.delete(cb);
-    },
-    () => readLeave(host),
-    () => false,
-  );
-  const set = (v: boolean) => {
-    try {
-      localStorage.setItem(leaveKey(host), v ? "1" : "0");
-    } catch {}
-    leaveListeners.forEach((cb) => cb());
-  };
-  return [value, set] as const;
-}
-
-// One stream button: End stream (red) while Apollo has a session open, else Start stream (accent).
-// Start opens native Moonlight through burrow:// (Mac only), so it and its tick hide on touch devices.
-// End works everywhere: Apollo closes the session Moonlight left running and the monitors come back.
-function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, feedback }: StreamFooterProps) {
-  const [endOnLeave, setEndOnLeave] = useEndOnLeave(host);
-  const [confirmEnd, setConfirmEnd] = useState(false);
-  const [confirmPrivate, setConfirmPrivate] = useState(false);
-  const end = useRun();
-  const priv = useRun();
-  const name = host === "dev" ? "Dev" : "MiniDev";
-
-  const streaming = apollo === "streaming";
-
-  async function endStream() {
-    await end.go("/api/stream/end", { host });
-    setConfirmEnd(false);
-    reload();
-  }
-
-  async function setPrivate(on: boolean) {
-    await priv.go("/api/private", { host, action: on ? "on" : "off" });
-    setConfirmPrivate(false);
-    reload();
-  }
-
-  return (
-    <div className="mt-5 border-t border-line pt-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center gap-2 text-xs ${streaming ? "font-medium text-ok" : "text-muted"}`}>
-          <span className={streaming ? "inline-flex animate-pulse" : "inline-flex"}>
-            <Dot state={apollo ? APOLLO_DOT[apollo] : "off"} />
-          </span>
-          {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
-        </span>
-        {online && (
-          <span className="inline-flex items-center gap-1">
-            {/* Turning Private on asks first (it blocks the desk); turning it off is instant. */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={privateOn}
-              disabled={priv.busy}
-              onClick={() => (privateOn ? setPrivate(false) : setConfirmPrivate((v) => !v))}
-              className="inline-flex h-7 items-center gap-2 rounded-full px-2.5 text-xs text-muted transition-colors duration-150 ease-expo hover:text-fg disabled:opacity-40"
-            >
-              <span className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors duration-150 ${privateOn ? "bg-accent" : "bg-raised"}`}>
-                <span className={`absolute left-0 top-0.5 size-3 rounded-full bg-fg transition-transform duration-150 ease-expo ${privateOn ? "translate-x-3.5" : "translate-x-0.5"}`} />
-              </span>
-              {priv.busy ? "Switching…" : "Private"}
-            </button>
-            <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-7 px-2.5 text-xs">
-              Settings
-            </LinkButton>
-          </span>
-        )}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {streaming ? (
-          <Button tone="danger" className="h-8 px-3.5 text-xs" disabled={end.busy} onClick={() => setConfirmEnd((v) => !v)}>
-            {end.busy ? "Ending…" : "End stream"}
-          </Button>
-        ) : (
-          // Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". The poll sees the new session
-          // within 15 s; the extra reload after Moonlight connects shows it sooner.
-          <span className="hidden items-center gap-3 [@media(hover:hover)]:inline-flex" onClick={() => setTimeout(reload, 10_000)}>
-            <LinkButton tone="primary" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
-              Start stream
-            </LinkButton>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
-              <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
-              End on leave
-            </label>
-          </span>
-        )}
-        <span className="ml-auto inline-flex items-center gap-2">{extra}</span>
-      </div>
-      <ModeConfirm
-        text={confirmEnd ? `End the stream on ${name}? Its monitors come back on.` : null}
-        busy={end.busy}
-        confirmLabel="End"
-        busyLabel="Ending…"
-        onConfirm={endStream}
-        onCancel={() => setConfirmEnd(false)}
-      />
-      <StatusFeedback result={end.result} okText={`Stream on ${name} ended`} />
-      <ModeConfirm
-        text={confirmPrivate ? `Blank ${name}'s monitors and block its physical keyboard and mouse? Moonlight and Synergy keep working.` : null}
-        busy={priv.busy}
-        confirmLabel="Turn on"
-        busyLabel="Switching…"
-        onConfirm={() => setPrivate(true)}
-        onCancel={() => setConfirmPrivate(false)}
-      />
-      <StatusFeedback result={priv.result} okText={privateOn ? `Private on for ${name}` : `Private off for ${name}`} />
-      {feedback}
-    </div>
-  );
-}
-
-type MiniDevStreamFooterProps = { apollo: Exclude<ApolloState, "offline"> | null; plugConfigured: boolean; privateOn: boolean; reload: () => void };
-
-function MiniDevStreamFooter({ apollo, plugConfigured, privateOn, reload }: MiniDevStreamFooterProps) {
+// Smart-plug power cycle: hard reboot when MiniDev is frozen. Streaming controls live in the Streams card.
+function PowerCycle() {
   const [confirm, setConfirm] = useState(false);
   const plug = useRun();
 
@@ -365,65 +201,23 @@ function MiniDevStreamFooter({ apollo, plugConfigured, privateOn, reload }: Mini
   }
 
   return (
-    <StreamFooter
-      host="minidev"
-      apollo={apollo}
-      privateOn={privateOn}
-      reload={reload}
-      extra={
-        plugConfigured ? (
-          <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => setConfirm((v) => !v)}>
-            {plug.busy ? "Cycling…" : "Power-Cycle"}
-          </Button>
-        ) : null
-      }
-      feedback={
-        <>
-          <ModeConfirm
-            text={confirm ? "Cut MiniDev power for 10 s and reboot via smart plug?" : null}
-            busy={plug.busy}
-            confirmLabel="Cycle"
-            busyLabel="Cycling…"
-            onConfirm={cycle}
-            onCancel={() => setConfirm(false)}
-          />
-          <StatusFeedback result={plug.result} okText="Smart plug cycle sent" />
-        </>
-      }
-    />
-  );
-}
-
-type DevStreamFooterProps = { apollo: ApolloState | null; online: boolean; privateOn: boolean; reload: () => void };
-
-function DevStreamFooter({ apollo, online, privateOn, reload }: DevStreamFooterProps) {
-  const [lastAction, setLastAction] = useState<"start" | "stop" | null>(null);
-  const act = useRun();
-  const running = apollo === "running" || apollo === "streaming";
-
-  async function toggle() {
-    const next = running ? "stop" : "start";
-    setLastAction(next);
-    await act.go("/api/dev/apollo", { action: next });
-    reload();
-  }
-
-  return (
-    <StreamFooter
-      host="dev"
-      apollo={apollo}
-      privateOn={privateOn}
-      reload={reload}
-      online={online}
-      extra={
-        apollo && apollo !== "offline" ? (
-          <Button tone="quiet" className="h-8 px-3.5 text-xs" disabled={act.busy} onClick={toggle}>
-            {act.busy ? (running ? "Stopping…" : "Starting…") : running ? "Stop Apollo" : "Start Apollo"}
-          </Button>
-        ) : null
-      }
-      feedback={<StatusFeedback result={act.result} okText={lastAction === "stop" ? "Apollo stopped" : "Apollo started"} />}
-    />
+    <div className="mt-5 border-t border-line pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted">Frozen? Hard reboot through the smart plug.</span>
+        <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => setConfirm((v) => !v)}>
+          {plug.busy ? "Cycling…" : "Power-Cycle"}
+        </Button>
+      </div>
+      <ModeConfirm
+        text={confirm ? "Cut MiniDev power for 10 s and reboot via smart plug?" : null}
+        busy={plug.busy}
+        confirmLabel="Cycle"
+        busyLabel="Cycling…"
+        onConfirm={cycle}
+        onCancel={() => setConfirm(false)}
+      />
+      <StatusFeedback result={plug.result} okText="Smart plug cycle sent" />
+    </div>
   );
 }
 
@@ -453,9 +247,11 @@ export function OverviewView({ data, reload }: ViewProps) {
         ) : (
           <p className="mt-4 text-sm text-muted">{data ? "Host metrics unavailable." : "Loading metrics…"}</p>
         )}
-        <div className="mt-auto">
-          <MiniDevStreamFooter apollo={data?.minidevApollo ?? null} plugConfigured={data?.minidevPlugConfigured ?? false} privateOn={data?.privateMode.minidev ?? false} reload={reload} />
-        </div>
+        {data?.minidevPlugConfigured ? (
+          <div className="mt-auto">
+            <PowerCycle />
+          </div>
+        ) : null}
       </Card>
 
       <Card title="Dev" className="flex flex-col lg:col-span-3">
@@ -472,13 +268,15 @@ export function OverviewView({ data, reload }: ViewProps) {
             />
           </div>
         ) : null}
-        <div className="mt-auto">
-          <DevStreamFooter apollo={data?.devApollo ?? null} online={dev !== null && dev !== "offline"} privateOn={data?.privateMode.dev ?? false} reload={reload} />
-        </div>
       </Card>
 
-      <Card title="Web stream" className="lg:col-span-6">
-        <WebStream />
+      <Card title="Streams" className="lg:col-span-6">
+        <Streams
+          apollo={{ minidev: data?.minidevApollo ?? null, dev: data?.devApollo ?? null }}
+          privateMode={data?.privateMode ?? { minidev: false, dev: false }}
+          devOnline={dev !== "offline"}
+          reload={reload}
+        />
       </Card>
 
       <Card title="Services" className="lg:col-span-4">
@@ -527,7 +325,7 @@ function SwapStack() {
       <div className="flex flex-wrap items-center gap-3">
         <Segmented id="swap-stack" label="Stack" value={stack} onChange={setStack} options={[{ value: "batch2-sandboxes", label: "Sandboxes" }, { value: "batch3-hub", label: "Hub" }]} />
         <Segmented id="swap-dir" label="Direction" value={direction} onChange={setDirection} options={[{ value: "to-dev", label: "To Dev" }, { value: "to-minidev", label: "To MiniDev" }]} />
-        <label className="inline-flex items-center gap-2 text-sm">
+        <label className="inline-flex items-center gap-2 text-sm text-fg/85 transition-colors duration-150 hover:text-fg">
           <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} className="size-4 accent-[var(--accent)]" />
           Dry run
         </label>
@@ -649,7 +447,7 @@ function AppEditor({ uuid, reload }: AppEditorProps) {
             {envs.map((e) => (
               <li key={e.uuid} className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-raised pl-3 pr-1 font-mono text-xs">
                 {e.key}
-                <button type="button" disabled={env.busy} onClick={() => removeEnv(e)} aria-label={`Remove ${e.key}`} className="grid size-5 place-items-center rounded-full text-muted transition-colors duration-200 hover:bg-bad/15 hover:text-bad disabled:opacity-40">
+                <button type="button" disabled={env.busy} onClick={() => removeEnv(e)} aria-label={`Remove ${e.key}`} className="grid size-5 place-items-center rounded-full text-muted transition-[color,background-color,transform] duration-200 hover:bg-bad/15 hover:text-bad active:scale-90 disabled:opacity-40">
                   ×
                 </button>
               </li>
@@ -751,7 +549,7 @@ function RepoPicker({ data, selected, onPick }: RepoPickerProps) {
               <button
                 type="button"
                 onClick={() => onPick(r)}
-                className={`flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-sm transition-colors duration-200 first:border-t-0 ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised/60 hover:text-fg"}`}
+                className={`flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-sm transition-colors duration-200 first:border-t-0 ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised/60 hover:text-fg active:bg-raised"}`}
               >
                 <span className="min-w-0 flex-1 truncate font-medium">{r.fullName}</span>
                 <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${r.isPrivate ? "border-accent/40 text-accent" : "border-line text-muted"}`}>{r.isPrivate ? "Private" : "Public"}</span>
@@ -820,7 +618,7 @@ export function DeployView({ data, reload }: ViewProps) {
             <div className="flex items-center justify-between gap-3">
               <span>Repository</span>
               {gh?.connected && (
-                <button type="button" onClick={() => switchMode(source === "public" ? "github-app" : "public")} className="text-xs text-muted underline-offset-2 transition-colors duration-200 hover:text-fg hover:underline">
+                <button type="button" onClick={() => switchMode(source === "public" ? "github-app" : "public")} className="text-xs text-muted underline-offset-2 transition-[color,opacity] duration-200 hover:text-fg hover:underline active:opacity-70">
                   {source === "public" ? `Pick from ${gh.appName ?? "GitHub App"}` : "Custom public GitHub URL"}
                 </button>
               )}
@@ -926,7 +724,7 @@ export function DeployView({ data, reload }: ViewProps) {
             [`*.${ZONE}`, "Coolify Traefik on :80"],
           ].map(([host, to]) => (
             <li key={host} className="flex items-center justify-between gap-3">
-              {host.startsWith("*") ? <span className="font-medium">{host}</span> : <a href={`https://${host}`} target="_blank" rel="noreferrer" className="font-medium transition-colors duration-200 hover:text-accent">{host}</a>}
+              {host.startsWith("*") ? <span className="font-medium">{host}</span> : <a href={`https://${host}`} target="_blank" rel="noreferrer" className="font-medium transition-[color,opacity] duration-200 hover:text-accent active:opacity-70">{host}</a>}
               <span className="text-muted">{to}</span>
             </li>
           ))}

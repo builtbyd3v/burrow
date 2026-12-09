@@ -29,7 +29,7 @@
 | LiteLLM Gateway | `http://minidev.tailnet.ts.net:4000/v1` | Tailscale / LAN | 1.5g | Single worker; routes `embed` (MiniDev Ollama) and optional `local-fast` (Dev GPU) |
 | Public Demo Tunnel | `https://demo.example.com` (`127.0.0.1:18080`) | Public (Cloudflare) | - | Reverse SSH tunnel filled on demand by Mac `demo <port>` |
 | Apollo (MiniDev & Dev) | `https://<host>:47990` (stream `:47989`) | Tailscale / LAN | - | Apollo 0.4.6 + SudoVDA (`headless_mode = enabled`, `dd_configuration_option = ensure_only_display`). Dev `ApolloService` is `Manual` |
-| Moonlight Web Stream v3.0.2 | `https://minidev.tailnet.ts.net:3050` (`127.0.0.1:3051` -> Serve `:3050`), WebRTC UDP `40000-40100` | Tailscale HTTPS, password login (admin user = Apollo username, password in `~/cloud/secrets/web-pass`). The Serve identity header is off: Serve adds it to cross-site requests and the stream WebSocket checks no Origin | 512m | `compose/web-stream/docker-compose.yml` (live `~/cloud/web-stream/`, volume `web-stream-server` holds pairing certs). Both PCs are paired. Re-pair: `POST /api/pair` on the bridge, then `dev-apollo.sh pin <host> <PIN>` |
+| Moonlight Web Stream v3.0.2 | `https://minidev.tailnet.ts.net:3050` (`127.0.0.1:3051` -> Serve `:3050`), WebRTC UDP `40000-40100` | Tailscale HTTPS, password login (admin user = Apollo username, password in `~/cloud/secrets/web-pass`). The Serve identity header is off: Serve adds it to cross-site requests and the stream WebSocket checks no Origin | 512m | `compose/web-stream/docker-compose.yml` (live `~/cloud/web-stream/`, volume `web-stream-server` holds pairing certs). Both PCs are paired. Re-pair: `POST /api/pair` on the bridge, then `dev-apollo.sh pin <host> <PIN>`, then give the `Burrow web` client full permissions (Apollo `POST /api/clients/update`, `perm` like the Mac client); new clients only get view + list, and launch fails with `403 Permission denied` |
 
 ---
 
@@ -52,15 +52,17 @@
 
 ## Stream State & End Stream
 
-- `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. PC cards show a green Streaming label and one button: red End stream while streaming, else Start stream.
+- Streams card (below the PC cards): one tile per PC with status, **Web view**, **Moonlight** (Mac, burrow://), End stream, End on leave, Private, Settings, and Dev's Start/Stop Apollo; plus **Both side by side**. PC cards keep only mode, metrics, and MiniDev's Power-Cycle. Views embed the bridge's `stream.html?hostId=&appId=` (Desktop app) in the card, so no separate window opens. A PC that is not streaming gets a prompt first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` starts the Desktop session (Apollo admin API; starts Dev's ApolloService if needed), then the view opens. `GET /api/web-stream` returns the current bridge host and app ids. Success messages hide after 5 s.
+
+- `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. The Streams card shows a green Streaming label per PC and a red End stream while streaming.
 - `dev-apollo.sh end <host>` calls `POST /api/apps/close` (Apollo restores the physical monitors), falls back to `Restart-Service ApolloService`, then runs `burrow-private.ps1 wake` to wake sleeping monitors.
 - Apollo admin login lives in `~/cloud/secrets/apollo-user` and `apollo-pass` (mode 600, same on both PCs). Apollo keeps one admin session (15 days): the cookie is cached in `~/cloud/state/apollo-<ip>.jar` and status re-logs in at most every 10 min, so logging into the Apollo web UI yourself is not undone every poll.
 
 ## Private Mode (Dev & MiniDev)
 
-- Control Center PC cards have a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
+- Each Streams tile has a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
 - On: writes `C:\ProgramData\Burrow\private.on` and starts task `BurrowPrivateGuard` (at logon, interactive, highest). The guard installs low-level keyboard and mouse hooks that drop physical input but pass injected input (Moonlight, Synergy), and blanks the monitors every 60 s unless a stream is active (UDP 47998-48000).
-- Off: removes the flag, unregisters the task, and kills the guard process. Off is instant; on asks for confirmation.
+- Off: removes the flag, unregisters the task, kills the guard process, and wakes the monitors. Off is instant; on asks for confirmation.
 - `status` is on only while the guard process runs. A failed on rolls back (no flag, no task). Desk escape when SSH is down: hold Ctrl+Alt+Shift and press F12.
 
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)

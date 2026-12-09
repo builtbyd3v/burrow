@@ -137,9 +137,9 @@ export function Segmented<T extends string>({
             aria-checked={active}
             disabled={disabled || o.disabled}
             onClick={() => onChange(o.value)}
-            className={`relative h-9 rounded-full px-4 text-sm font-medium transition-colors duration-150 ease-expo disabled:cursor-not-allowed sm:h-8 ${
+            className={`relative h-9 rounded-full px-4 text-sm font-medium transition-[color,background-color,border-color,transform] active:scale-[0.96] duration-150 ease-expo disabled:cursor-not-allowed disabled:active:scale-100 sm:h-8 ${
               active
-                ? "font-semibold text-bg"
+                ? "cursor-default font-semibold text-bg"
                 : isPending
                   ? "bg-accent/15 text-fg ring-1 ring-inset ring-accent/55"
                   : "text-muted hover:text-fg disabled:hover:text-muted"
@@ -250,9 +250,16 @@ function CheckIcon() {
   );
 }
 
+// Successes fade out after 5 s (unless Details is open); failures stay until the next action.
 export function StatusFeedback({ result, okText }: { result: ApiResult | null; okText?: string }) {
   const [showLog, setShowLog] = useState(false);
-  if (!result) return null;
+  const [dismissed, setDismissed] = useState<ApiResult | null>(null);
+  useEffect(() => {
+    if (!result?.ok || showLog) return;
+    const t = setTimeout(() => setDismissed(result), 5_000);
+    return () => clearTimeout(t);
+  }, [result, showLog]);
+  if (!result || dismissed === result) return null;
   const label = result.ok ? (okText ?? result.message ?? "Done") : (result.error ?? `Failed (exit ${result.exitCode ?? "?"})`);
   const hasOutput = Boolean(result.output?.trim());
   return (
@@ -271,7 +278,7 @@ export function StatusFeedback({ result, okText }: { result: ApiResult | null; o
           <button
             type="button"
             onClick={() => setShowLog((v) => !v)}
-            className="text-muted transition-colors duration-150 hover:text-fg"
+            className="text-muted transition-[color,opacity] duration-150 hover:text-fg active:opacity-70"
           >
             {showLog ? "Hide details" : "Details"}
           </button>
@@ -294,5 +301,25 @@ export function ResultText({ result }: { result: ApiResult | null }) {
       <p className={`text-sm ${result.ok ? "text-ok" : "text-bad"}`}>{head}</p>
       {result.output !== undefined && <LogText text={result.output} />}
     </div>
+  );
+}
+
+type ModeConfirmProps = { text: string | null; busy: boolean; confirmLabel?: string; busyLabel?: string; onConfirm: () => void; onCancel: () => void };
+
+export function ModeConfirm({ text, busy, confirmLabel = "Switch", busyLabel = "Switching…", onConfirm, onCancel }: ModeConfirmProps) {
+  return (
+    <Reveal open={text !== null}>
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-raised px-3.5 py-2.5">
+        <p className="min-w-44 flex-1 text-xs font-medium text-fg">{text}</p>
+        <div className="flex items-center gap-2">
+          <Button tone="primary" className="h-8 px-3.5 text-xs" disabled={busy} onClick={onConfirm}>
+            {busy ? busyLabel : confirmLabel}
+          </Button>
+          <Button tone="ghost" className="h-8 px-3 text-xs" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Reveal>
   );
 }
