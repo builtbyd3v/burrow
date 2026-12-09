@@ -48,6 +48,7 @@
 - **Tuning flags**: `-c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048`. Keeps `--fit on` (auto-places MoE layers across VRAM and system RAM with ~1 GiB VRAM headroom) and `--lazy-mode auto` (streams cold tables from NVMe on demand).
 - **Measured on RTX 4070 Ti (12 GB VRAM) + 9800X3D with a 35B-A3B Q4 MoE GGUF**: ~1,100 tok/s prompt eval and ~42 tok/s generation at 2.65k prompt tokens; ~1,650 tok/s prompt eval and 38 to 39 tok/s generation at 48k context with zero swap and steady 10.8 GB VRAM.
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
+- **Client (personal use)**: `opencode` v2.5.0 on Dev and MiniDev WSL2 (`~/.opencode/bin/opencode`). `~/.config/opencode/opencode.json` defines provider `dev-pc` -> `http://dev.tailnet.ts.net:8081/v1` with models `qwen4-35b-a3b` and `qwen4-uncensored`; T3 Code enables it via `providerInstances.opencode`. Mac Qwen models stay Mac-only (`127.0.0.1`).
 
 ## Stream State & End Stream
 
