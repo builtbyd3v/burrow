@@ -15,8 +15,18 @@ private extension Color {
     static let burrowBad = Color(red: 239 / 255, green: 100 / 255, blue: 97 / 255)
 }
 
+/// The Control Center stays portrait on iPhone; only the web stream view turns landscape.
+final class OrientationDelegate: NSObject, UIApplicationDelegate {
+    static var landscape = false
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        return Self.landscape ? .landscape : .portrait
+    }
+}
+
 @main
 struct BurrowApp: App {
+    @UIApplicationDelegateAdaptor(OrientationDelegate.self) private var orientation
     @StateObject private var store = BurrowStore()
 
     var body: some Scene {
@@ -476,6 +486,7 @@ final class WebStreamController: UIViewController {
         view.addSubview(webView)
         let close = UIButton(type: .close, primaryAction: UIAction { [weak self] _ in
             self?.webView.loadHTMLString("", baseURL: nil)
+            self?.rotate(landscape: false)
             self?.dismiss(animated: true)
         })
         close.overrideUserInterfaceStyle = .dark
@@ -484,10 +495,29 @@ final class WebStreamController: UIViewController {
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),   // landscape: clear of the Dynamic Island
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
         ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        rotate(landscape: true)
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        OrientationDelegate.landscape ? .landscape : .portrait
+    }
+
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    private func rotate(landscape: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
+        OrientationDelegate.landscape = landscape
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        presentingViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait))
     }
 }
