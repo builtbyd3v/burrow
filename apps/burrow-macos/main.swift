@@ -64,6 +64,7 @@ func runBurrowStream(_ args: [String]) {
 /// Moonlight runs as our child process, so macOS may open its window behind the active app. Pull it forward once it starts.
 func bringMoonlightForward(tries: Int) {
     if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.moonlight-stream.Moonlight").first {
+        NSApp.yieldActivation(to: app)   // macOS 14+: activate() is honored only when the active app yields
         app.activate()
         return
     }

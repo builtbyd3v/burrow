@@ -31,13 +31,15 @@ export function useOverview() {
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
     const onShow = () => document.visibilityState === "visible" && load();
+    // pageshow only for back/forward-cache restores: a normal show already fires visibilitychange.
+    const onRestore = (e: PageTransitionEvent) => e.persisted && load();
     document.addEventListener("visibilitychange", onShow);
-    window.addEventListener("pageshow", onShow);
+    window.addEventListener("pageshow", onRestore);
     window.addEventListener("online", onShow);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", onShow);
-      window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("pageshow", onRestore);
       window.removeEventListener("online", onShow);
     };
   }, [load]);

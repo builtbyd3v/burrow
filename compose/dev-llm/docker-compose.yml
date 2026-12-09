@@ -1,4 +1,4 @@
-# Dev WSL2: OpenAI-compatible llama.cpp GPU inference server (CUDA 12), Coding Mode only.
+# Dev WSL2: OpenAI-compatible llama.cpp GPU inference server (CUDA 12), Work Mode only.
 # Set DEV_TAILSCALE_IP, LLM_MODEL_DIR, LLM_MODEL_FILE, and LLM_MODEL_ALIAS in .env before running `docker compose up -d`.
 # Defaults kept on purpose: --fit on (auto-places MoE layers with ~1 GiB VRAM headroom) and --lazy-mode auto
 # (streams cold tables from NVMe on demand).
@@ -7,7 +7,7 @@ services:
   dev-llm:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda   # CUDA 12; avoids server-cuda13 sm_89 mmq regression
     container_name: dev-llm
-    restart: unless-stopped   # Coding Mode boots WSL2 -> Docker -> this; Gaming Mode's wsl --shutdown stops it
+    restart: unless-stopped   # Work Mode boots WSL2 -> Docker -> this; Performance Mode's wsl --shutdown stops it
     network_mode: host        # binds the Tailscale IP only (mirrored networking); LAN gets nothing
     volumes: ["${LLM_MODEL_DIR:-./models}:/models:ro"]
     command: >
