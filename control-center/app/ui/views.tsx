@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useEffect, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
 import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
-import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, StatusBadge, StatusFeedback, useRun } from "./bits";
+import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
 const DEV_TS = process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net";
@@ -64,11 +64,6 @@ const MINIDEV_CONFIRM: Record<MiniDevState, string> = {
   work: "Restart Docker, Coolify, t3code, and Apollo?",
 };
 
-const MINIDEV_LEAD: Record<MiniDevState, [string, string]> = {
-  work: ["Work mode.", "Docker, Coolify, and Apollo active."],
-  performance: ["Performance mode.", "Docker and Apollo paused for OBS."],
-};
-
 type MiniDevControlProps = { state: MiniDevState | null; reload: () => void };
 
 export function MiniDevControl({ state, reload }: MiniDevControlProps) {
@@ -85,15 +80,8 @@ export function MiniDevControl({ state, reload }: MiniDevControlProps) {
     reload();
   }
 
-  const lead = state ? MINIDEV_LEAD[state] : null;
-
   return (
     <div>
-      {lead && (
-        <p className="mb-3.5 text-sm text-muted">
-          <span className="font-medium text-fg">{lead[0]}</span> {lead[1]}
-        </p>
-      )}
       <Segmented
         id="minidev-pill"
         label="MiniDev mode"
@@ -121,12 +109,6 @@ const DEV_CONFIRM: Record<Exclude<DevState, "offline">, string> = {
   work: "End Performance Mode and start WSL2?",
 };
 
-const DEV_LEAD: Record<DevState, [string, string]> = {
-  offline: ["Zero-idle standby.", "Wake over LAN from MiniDev."],
-  performance: ["Performance mode.", "WSL2 and Apollo stopped."],
-  work: ["Work mode.", "WSL2, Docker, and GPU ready."],
-};
-
 type DevControlProps = { state: DevState | null; reload: () => void };
 
 // Offline shows a clean Wake Dev action instead of disabled mode tabs.
@@ -136,7 +118,6 @@ export function DevControl({ state, reload }: DevControlProps) {
   const mode = useRun();
   const wake = useRun();
   const offline = state === "offline";
-  const lead = state ? DEV_LEAD[state] : null;
 
   async function confirm() {
     if (!pending) return;
@@ -163,11 +144,6 @@ export function DevControl({ state, reload }: DevControlProps) {
 
   return (
     <div>
-      {lead && (
-        <p className="mb-3.5 text-sm text-muted">
-          <span className="font-medium text-fg">{lead[0]}</span> {lead[1]}
-        </p>
-      )}
       {offline ? (
         <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
           {wake.busy ? "Waking Dev…" : "Wake Dev"}
@@ -284,34 +260,36 @@ function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFo
 
   return (
     <div className="mt-5 border-t border-line pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-xs text-muted">
           <Dot state={apollo ? APOLLO_DOT[apollo] : "off"} />
           {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
         </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". */}
-          <span className="hidden items-center gap-2 [@media(hover:hover)]:inline-flex">
-            <LinkButton tone="quiet" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
-              Start stream
-            </LinkButton>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
-              <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
-              End on leave
-            </label>
-          </span>
+        {online && (
+          <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-7 px-2.5 text-xs">
+            Settings
+          </LinkButton>
+        )}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {/* Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". */}
+        <span className="hidden items-center gap-3 [@media(hover:hover)]:inline-flex">
+          <LinkButton tone="quiet" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
+            Start stream
+          </LinkButton>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+            <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
+            End on leave
+          </label>
+        </span>
+        <span className="ml-auto inline-flex items-center gap-2">
           {apollo === "running" && (
             <Button tone="ghost" className="h-8 px-3 text-xs" disabled={end.busy} onClick={() => setConfirmEnd((v) => !v)}>
               {end.busy ? "Ending…" : "End stream"}
             </Button>
           )}
           {extra}
-          {online && (
-            <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-8 px-3 text-xs">
-              Settings
-            </LinkButton>
-          )}
-        </div>
+        </span>
       </div>
       <ModeConfirm
         text={confirmEnd ? `End the stream session on ${name}? Apollo restarts in about 7 s.` : null}
@@ -400,12 +378,10 @@ export function OverviewView({ data, reload }: ViewProps) {
   const miniMode = data?.minidevMode?.state ?? null;
   const dev = data?.dev?.state ?? null;
   const key = (data?.containers ?? []).filter((c) => KEY_CONTAINERS.includes(c.name));
-  const miniBadge = miniMode === "performance" ? { state: "warn" as const, label: "Performance" } : miniMode === "work" ? { state: "ok" as const, label: "Work" } : { state: "off" as const, label: "Checking" };
-  const devBadge = dev === "work" ? { state: "ok" as const, label: "Work" } : dev === "performance" ? { state: "warn" as const, label: "Performance" } : { state: "off" as const, label: dev ? "Offline" : "Checking" };
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-6">
-      <Card title="MiniDev" aside={<StatusBadge state={miniBadge.state} label={miniBadge.label} />} className="flex flex-col lg:col-span-3">
+      <Card title="MiniDev" className="flex flex-col lg:col-span-3">
         <MiniDevControl state={miniMode} reload={reload} />
         {h ? (
           <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
@@ -426,7 +402,7 @@ export function OverviewView({ data, reload }: ViewProps) {
         </div>
       </Card>
 
-      <Card title="Dev" aside={<StatusBadge state={devBadge.state} label={devBadge.label} />} className="flex flex-col lg:col-span-3">
+      <Card title="Dev" className="flex flex-col lg:col-span-3">
         <DevControl state={dev} reload={reload} />
         {dev && dev !== "offline" && dh ? (
           <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
