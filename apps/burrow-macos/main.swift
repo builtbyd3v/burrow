@@ -27,6 +27,11 @@ func isControlCenter(_ url: URL) -> Bool {
     url.scheme == "https" && url.host == controlCenter.host && (url.port == nil || url.port == 443)
 }
 
+/// The moonlight-web bridge on MiniDev (Tailscale Serve :3050). Its stream page opens with window.open.
+func isWebStream(_ url: URL) -> Bool {
+    url.scheme == "https" && url.host == controlCenter.host && url.port == 3050
+}
+
 /// Spawns a fixed executable with fixed argv (no shell), appending output to ~/Library/Logs/Burrow.log.
 func spawn(_ path: String, _ args: [String], done: ((Int32) -> Void)? = nil) {
     let p = Process()
@@ -78,12 +83,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var statusItem: NSStatusItem!
     var openedForURL = false
     var retryTimer: Timer?
+    var streamWindows: [NSWindow] = []
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMainMenu()
         buildStatusItem()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()   // persistent cookies: the Control Center session survives relaunch
+        config.preferences.isElementFullscreenEnabled = true   // the web stream's fullscreen button
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -178,11 +185,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         decisionHandler(route(url, mainFrame: action.targetFrame?.isMainFrame == true) ? .allow : .cancel)
     }
 
-    // target=_blank and window.open: never a second window.
+    // target=_blank and window.open: never a second window, except the web stream, which gets its own Burrow window.
+    // WebKit's configuration shares cookies, so the web stream login carries over instead of a browser login page.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, route(url, mainFrame: action.targetFrame?.isMainFrame == true) { webView.load(action.request) }
+        guard let url = action.request.url else { return nil }
+        if isWebStream(url) { return openStreamWindow(configuration) }
+        if route(url, mainFrame: action.targetFrame?.isMainFrame == true) { webView.load(action.request) }
         return nil
+    }
+
+    func openStreamWindow(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        let wv = WKWebView(frame: .zero, configuration: configuration)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1600, height: 900),
+                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        win.title = "Burrow Web Stream"
+        win.isReleasedWhenClosed = false
+        win.collectionBehavior = [.fullScreenPrimary]
+        win.contentView = wv
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        streamWindows.append(win)
+        // Closing the window ends the page (and its stream connection), then drops our reference.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main) { [weak self] _ in
+            wv.loadHTMLString("", baseURL: nil)
+            self?.streamWindows.removeAll { $0 === win }
+        }
+        return wv
     }
 
     // Tailscale Serve answers an empty 502 while the Control Center is still starting. WebKit counts that as a success.
