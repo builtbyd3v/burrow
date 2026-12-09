@@ -38,15 +38,15 @@
 - **Dynamic display sizing**: `burrow-stream` queries CoreGraphics (`NSScreen.main` + `CGDisplayCopyAllDisplayModes`) for the active Mac display's native pixel dimensions and refresh rate, then launches Moonlight fullscreen so Apollo's SudoVDA creates an exact-match virtual display with zero letterboxing.
 - **Explicit quality flags**: `--bitrate 150000 --video-codec HEVC --yuv444 --no-hdr --vsync --frame-pacing` (overrides: `--bitrate`, `--codec HEVC|AV1|H.264|auto`, `--no-yuv444`).
 - **Measured live performance**: HEVC RExt 4:4:4 at 120 Hz, VideoToolbox hardware decode ~3.3 ms, 0% dropped frames.
-- **Concurrency & lifecycle**: PID-guarded lock directory prevents duplicate launches; `stream-dev` wakes Dev and starts `ApolloService` on demand; `burrow-stream stop-dev` (or Gaming Mode) returns Dev to zero idle.
+- **Concurrency & lifecycle**: PID-guarded lock directory prevents duplicate launches; `stream-dev` wakes Dev and starts `ApolloService` on demand; `burrow-stream stop-dev` (or Performance Mode) returns Dev to zero idle.
 
-## Optional Dev GPU Inference (`compose/dev-llm`, Coding Mode only)
+## Optional Dev GPU Inference (`compose/dev-llm`, Work Mode only)
 
 - **Endpoint**: `http://dev.tailnet.ts.net:8081/v1` (OpenAI-compatible API, `/health`). Binds Dev's Tailscale IP only (`network_mode: host`), so the home LAN gets nothing.
 - **Runtime**: `ghcr.io/ggml-org/llama.cpp:server-cuda` (CUDA 12, avoiding `server-cuda13` `sm_89` MMQ regression), `restart: unless-stopped`.
 - **Tuning flags**: `-c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048`. Keeps `--fit on` (auto-places MoE layers across VRAM and system RAM with ~1 GiB VRAM headroom) and `--lazy-mode auto` (streams cold tables from NVMe on demand).
 - **Measured on RTX 4070 Ti (12 GB VRAM) + 9800X3D with a 35B-A3B Q4 MoE GGUF**: ~1,100 tok/s prompt eval and ~42 tok/s generation at 2.65k prompt tokens; ~1,650 tok/s prompt eval and 38 to 39 tok/s generation at 48k context with zero swap and steady 10.8 GB VRAM.
-- **Lifecycle**: Starts automatically when Dev enters Coding Mode (`/health` returns 200 in ~17 s) and stops cleanly on Gaming Mode `wsl --shutdown`.
+- **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
 
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)
 
@@ -62,7 +62,7 @@
 
 - **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
 - **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`.
-- **Allowlisted tools (8)**: `burrow_status`, `wake_dev`, `dev_mode` (`gaming|coding`), `minidev_mode` (`coding|streaming`), `dev_apollo` (`status|start|stop`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
+- **Allowlisted tools (8)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
 - **Client config**:
   ```json
   {
@@ -83,7 +83,7 @@
 - `home-control-center.service`: Next.js 16 Control Center on `127.0.0.1:3030` (`MemoryMax=512M`, `EnvironmentFile=~/cloud/.env`).
 - `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
-- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Streaming Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
+- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Performance Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
 ## Tailscale Serve Ports (MiniDev)
 
@@ -94,5 +94,5 @@
 
 ## Backups & Multi-Agent Config Sync
 
-- **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Gaming Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
-- **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every 30 minutes and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Gaming Mode.
+- **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Performance Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
+- **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every 30 minutes and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.

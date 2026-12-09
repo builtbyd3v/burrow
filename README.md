@@ -6,12 +6,12 @@ Zero open router ports. Private admin surfaces and streaming run strictly over *
 
 ## Highlights
 
-- **Control Center PWA** (`control-center/`): Next.js 16 + React 19 + Tailwind v4 + Motion dashboard served over Tailscale HTTPS (`systemd`, `MemoryMax=512M`, 6 themes). Manages host/GPU metrics, Dev Gaming/Coding Mode switching, Wake-on-LAN, Apollo streaming controls, container logs/restarts, restic backups, and full Coolify app lifecycle (deploy, edit settings, manage write-only env vars, delete).
+- **Control Center PWA** (`control-center/`): Next.js 16 + React 19 + Tailwind v4 + Motion dashboard served over Tailscale HTTPS (`systemd`, `MemoryMax=512M`, 6 themes). Manages host/GPU metrics, Dev and MiniDev Work/Performance Mode switching, Start/End stream, Wake-on-LAN, Apollo streaming controls, container logs/restarts, restic backups, and full Coolify app lifecycle (deploy, edit settings, manage write-only env vars, delete).
 - **Fail-closed log secret masking**: Coolify deploy logs drop hidden debug entries, scrub `--env 'KEY=value'` flags, and mask every env `value` and `real_value` of 6+ characters. If env values cannot be read or any value is hidden/empty, logs refuse to display rather than risk leaking a secret.
 - **Native macOS companion app** (`apps/burrow-macos/`): Zero-dependency Swift + AppKit + `WKWebView` app (`Burrow.app`) with persistent menu bar controls, an allowlisted `burrow://` URL handler (`stream/minidev`, `stream/dev`, `stop/dev`), automatic retry backoff on offline/502 responses, and a 10 s hung-load timeout.
 - **Zero-dependency MCP server** (`mcp-server/`): Stateless MCP Streamable HTTP server running TypeScript directly on Node 24 (`systemd --user`, `MemoryMax=128M`). Constant-time Bearer token auth, strict browser `Origin` allowlist, `execFile` without a shell, 7 allowlisted operational tools (`burrow_status`, `wake_dev`, `dev_mode`, `dev_apollo`, `deploy_repo`, `containers`, `backup`), and 14 unit tests.
 - **Native Retina 120 Hz desktop streaming**: Moonlight + Apollo + SudoVDA virtual displays sized to the active Mac display's native pixel resolution (`HEVC RExt 4:4:4`, 150 Mbps, V-Sync + frame pacing; measured ~3.3 ms VideoToolbox hardware decode, 0% frame drops).
-- **Zero-idle Dev workstation**: Boots with only `sshd`, Tailscale, and Synergy active. WSL2 starts only in Coding Mode (`:2222`); Gaming Mode stops Apollo and shuts down WSL2 (`wsl --shutdown`) for 0% background overhead. Every script probes `:2222` before touching Dev WSL2 so background jobs never wake WSL2 mid-game.
+- **Zero-idle Dev workstation**: Boots with only `sshd`, Tailscale, and Synergy active. WSL2 starts only in Work Mode (`:2222`); Performance Mode stops Apollo and shuts down WSL2 (`wsl --shutdown`) for 0% background overhead. Every script probes `:2222` before touching Dev WSL2 so background jobs never wake WSL2 mid-game.
 - **One-command private GitHub deploys (`deploy-repo`)**: Deploys any GitHub App repo to `https://<subdomain>.<domain>` via Coolify + Railpack, streams `.env` files over SSH stdin so secrets never land on disk or argv, and guards against overwriting another repo's subdomain.
 - **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, Redis 7 (AOF + LRU), Silo S3 (`pgsty/silo`), Mailpit SMTP sandbox, n8n workflows, SearXNG private metasearch, Browserless v2 Chromium (CDP + REST), on-demand XFCE Webtop, Ollama GPU embeddings, LiteLLM gateway, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
 - **CI & local guardrails**: GitHub Actions runs shell syntax (`bash -n`), typecheck, ESLint, tests, Next.js build, and `react-doctor` on PRs; `.githooks/pre-commit` enforces local checks with zero dependencies.
@@ -49,7 +49,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 - `compose/`: Docker Compose stacks for `batch2-sandboxes`, `batch3-hub` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
 - `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`dev-status.sh`, `dev-mode.sh`, `dev-apollo.sh`, `wake-dev.sh`, `host-metrics.sh`, `deploy-repo.sh`, `deploy-control-center.sh`, `swap-stack.sh`, `backup-minidev.sh`, `health-alert.sh`, `docker-weekly-cleanup.sh`, `coolify-token.sh`, `batch2-setup.sh`).
 - `scripts/mac/`: MacBook CLI helpers (`devport`, `demo`, `wake-dev`, `wake-minidev`, `backup-minidev`, `swap-work`, `sync-pcs`, `burrow-stream`, `stream-dev`, `stream-minidev`, `deploy-repo`, `build-burrow-app`).
-- `scripts/windows/`: Windows PowerShell scripts for Dev (`t3-coding-mode.ps1`, `t3-gaming-mode.ps1`, `apollo-configure.ps1`).
+- `scripts/windows/`: Windows PowerShell scripts for Dev (`t3-work-mode.ps1`, `t3-performance-mode.ps1`, `apollo-configure.ps1`).
 - `.github/workflows/ci.yml` & `.githooks/pre-commit`: CI workflow and zero-dependency pre-commit checks.
 
 ## Configuration & Setup
@@ -72,7 +72,7 @@ stream-minidev / stream-dev                   # native Moonlight fullscreen desk
 burrow-stream stop-dev                        # stop Dev Apollo after streaming
 deploy-repo owner/repo myapp --env-file .env  # private GitHub repo -> https://myapp.<domain> via Coolify
 deploy-repo --check | --list                  # Coolify API + proxy + GitHub App preflight | deployed apps
-wake-minidev                                  # wake MiniDev from Dev Windows :22 (safe in Gaming Mode)
+wake-minidev                                  # wake MiniDev from Dev Windows :22 (safe in Performance Mode)
 backup-minidev                                # manual encrypted restic backup from MiniDev to Dev D:
 swap-work push minidev <repo>                 # push WIP snapshot to wip/<branch> on MiniDev
 scripts/mac/build-burrow-app                  # build and install /Applications/Burrow.app

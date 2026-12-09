@@ -1,4 +1,4 @@
-Write-Host "Stopping Cloud Coding (WSL2 + T3 Code) and Apollo for Gaming Mode..." -ForegroundColor Yellow
+Write-Host "Stopping Cloud Coding (WSL2 + T3 Code) and Apollo for Performance Mode..." -ForegroundColor Yellow
 Stop-ScheduledTask -TaskName "T3Code-WSL-Autostart" -ErrorAction SilentlyContinue
 Stop-Service -Name ApolloService -Force -ErrorAction SilentlyContinue
 wsl --shutdown

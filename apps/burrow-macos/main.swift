@@ -11,9 +11,12 @@ let logURL = URL(fileURLWithPath: "\(home)/Library/Logs/Burrow.log")
 /// The only burrow:// URLs we act on, mapped to fixed burrow-stream argv. Everything else is rejected.
 func burrowStreamArgs(_ url: URL) -> [String]? {
     guard url.scheme?.lowercased() == "burrow" else { return nil }
+    // ?end-on-leave=1: quitting Moonlight (Ctrl+Opt+Shift+Q) also ends the session on the PC.
+    let endOnLeave = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+        .contains { $0.name == "end-on-leave" && $0.value == "1" } == true ? ["--end-on-leave"] : []
     switch (url.host?.lowercased() ?? "", url.path) {
-    case ("stream", "/minidev"): return ["minidev"]
-    case ("stream", "/dev"): return ["dev"]
+    case ("stream", "/minidev"): return ["minidev"] + endOnLeave
+    case ("stream", "/dev"): return ["dev"] + endOnLeave
     case ("stop", "/dev"): return ["stop-dev"]
     default: return nil
     }
@@ -32,9 +35,10 @@ func spawn(_ path: String, _ args: [String], done: ((Int32) -> Void)? = nil) {
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     p.environment = env
-    if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
-    if let log = try? FileHandle(forWritingTo: logURL) {
-        log.seekToEndOfFile()
+    // O_APPEND: every write lands at the current end, so two runs at once never overwrite each other's lines.
+    let fd = open(logURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+    if fd >= 0 {
+        let log = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         log.write("\(Date()) \(path) \(args.joined(separator: " "))\n".data(using: .utf8)!)
         p.standardOutput = log
         p.standardError = log
@@ -48,7 +52,25 @@ func notify(_ text: String) {
     spawn("/usr/bin/osascript", ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Burrow\"", "-e", "end run", text])
 }
 
-func runBurrowStream(_ args: [String]) { spawn("\(home)/.local/bin/burrow-stream", args) }
+func runBurrowStream(_ args: [String]) {
+    let target = args.first ?? ""
+    let streaming = target == "dev" || target == "minidev"
+    // Waking Dev and starting Apollo can take 10-25 s: say so at once, so a silent wait does not invite a second click.
+    if streaming { notify("Connecting to \(target == "dev" ? "Dev" : "MiniDev")... the stream opens in up to 30 s.") }
+    spawn("\(home)/.local/bin/burrow-stream", args)   // burrow-stream notifies its own failures
+    if streaming { bringMoonlightForward(tries: 45) }
+}
+
+/// Moonlight runs as our child process, so macOS may open its window behind the active app. Pull it forward once it starts.
+func bringMoonlightForward(tries: Int) {
+    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.moonlight-stream.Moonlight").first {
+        NSApp.yieldActivation(to: app)   // macOS 14+: activate() is honored only when the active app yields
+        app.activate()
+        return
+    }
+    guard tries > 0 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { bringMoonlightForward(tries: tries - 1) }
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     var window: NSWindow!
@@ -114,10 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         notify("Waking Dev...")
         spawn("\(home)/.local/bin/wake-dev", []) { notify($0 == 0 ? "Dev is up." : "Dev did not wake. See ~/Library/Logs/Burrow.log") }
     }
-    @objc func codingMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "coding", warning: "Coding Mode ends any running game on Dev and starts WSL2.") }
-    @objc func gamingMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "gaming", warning: "Gaming Mode stops WSL2, Docker and Apollo on Dev.") }
-    @objc func minidevCodingMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "coding", warning: "Coding Mode restarts Docker, Coolify, cloudflared, t3code and Apollo on MiniDev.") }
-    @objc func minidevStreamingMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "streaming", warning: "Streaming Mode stops Docker, Coolify, cloudflared, t3code and Apollo on MiniDev to free RAM for OBS. Control Center and SSH stay up.") }
+    @objc func workMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "work", warning: "Work Mode ends any running game on Dev and starts WSL2.") }
+    @objc func performanceMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "performance", warning: "Performance Mode stops WSL2, Docker and Apollo on Dev.") }
+    @objc func minidevWorkMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "work", warning: "Work Mode restarts Docker, Coolify, cloudflared, t3code and Apollo on MiniDev.") }
+    @objc func minidevPerformanceMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "performance", warning: "Performance Mode stops Docker, Coolify, cloudflared, t3code and Apollo on MiniDev to free RAM for OBS. Control Center and SSH stay up.") }
 
     func switchMode(host: String, script: String, mode: String, warning: String) {
         let alert = NSAlert()
@@ -288,12 +310,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add("Stream Dev (Fullscreen)", #selector(streamDev))
         add("Stop Dev Apollo", #selector(stopDevApollo))
         m.addItem(.separator())
-        add("MiniDev Coding Mode", #selector(minidevCodingMode))
-        add("MiniDev Streaming Mode", #selector(minidevStreamingMode))
+        add("MiniDev Work Mode", #selector(minidevWorkMode))
+        add("MiniDev Performance Mode", #selector(minidevPerformanceMode))
         m.addItem(.separator())
         add("Wake Dev", #selector(wakeDev))
-        add("Dev Coding Mode", #selector(codingMode))
-        add("Dev Gaming Mode", #selector(gamingMode))
+        add("Dev Work Mode", #selector(workMode))
+        add("Dev Performance Mode", #selector(performanceMode))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quit Burrow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = m

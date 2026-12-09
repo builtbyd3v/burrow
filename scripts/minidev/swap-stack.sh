@@ -2,7 +2,7 @@
 # Move a compose stack between MiniDev (~/cloud/<stack>) and Dev WSL2 (~/cloud/<stack>).
 # Bind-mounted dirs inside the stack folder travel; named volumes do not. ~/cloud/.env never leaves MiniDev.
 # Down covers every profile; up -d starts only default-profile services.
-# Exit 2: Dev :2222 closed (off or Gaming Mode).
+# Exit 2: Dev :2222 closed (off or Performance Mode).
 set -euo pipefail
 CLOUD="${BURROW_CLOUD_DIR:-$HOME/cloud}"
 cfg() { local v; v=$(sed -n "s/^$1=['\"]*\([^'\"]*\)['\"]*$/\1/p" "$CLOUD/.env" 2>/dev/null | head -1); echo "${!1:-${v:-$2}}"; }
@@ -13,7 +13,7 @@ STACK='' DIR='' DRY=0
 for a in "$@"; do case $a in --dry-run) DRY=1 ;; -h|--help) usage; exit 0 ;; to-dev|to-minidev) DIR=$a ;; -*) usage >&2; exit 1 ;; *) STACK=$a ;; esac; done
 [[ -n $DIR && $STACK =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || { usage >&2; exit 1; }
 if ! nc -z -w 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
-  echo "Dev :2222 closed (off or Gaming Mode); not swapping." >&2; exit 2
+  echo "Dev :2222 closed (off or Performance Mode); not swapping." >&2; exit 2
 fi
 L="$CLOUD/$STACK" R="/home/$DEV_USER/cloud/$STACK"
 RSH="ssh -p 2222 -i $HOME/.ssh/id_ed25519_backup -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"

@@ -28,7 +28,7 @@ export type HostMetrics = {
   tailscaleCertExpiry: string | null;
 };
 
-export type MiniDevState = "coding" | "streaming";
+export type MiniDevState = "work" | "performance";
 export type MiniDevStatus = {
   state: MiniDevState;
   docker: boolean;
@@ -37,7 +37,7 @@ export type MiniDevStatus = {
   apollo: boolean;
   checkedAt: string;
 };
-export type DevState = "offline" | "gaming" | "coding";
+export type DevState = "offline" | "performance" | "work";
 export type DevStatus = { state: DevState; checkedAt: string };
 export type ApolloState = "running" | "stopped" | "offline";
 

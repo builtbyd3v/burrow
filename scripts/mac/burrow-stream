@@ -16,16 +16,18 @@ PS="powershell -NoProfile -NonInteractive -Command"
 usage() {
   cat <<'USAGE'
 Usage: burrow-stream <minidev|dev> [--dry-run] [--width W --height H --fps F]
-                     [--bitrate KBPS] [--codec HEVC|AV1|H.264|auto] [--no-yuv444]
+                     [--bitrate KBPS] [--codec HEVC|AV1|H.264|auto] [--no-yuv444] [--end-on-leave]
        burrow-stream stop-dev [--dry-run]
 
 Opens Moonlight fullscreen on the "Desktop" app, at the native pixel size and refresh rate of the
 active Mac display (Apollo's SudoVDA then creates a matching virtual display: no black bars).
   dev       wakes Dev if needed (wake-dev), starts ApolloService on demand, then streams.
             Apollo keeps running after Moonlight exits: stop it with 'burrow-stream stop-dev',
-            the Control Center, or Gaming Mode.
+            the Control Center, or Performance Mode.
   minidev   starts ApolloService on MiniDev if :47989 is closed, then streams.
   stop-dev  stops ApolloService on Dev.
+  --end-on-leave  quitting the stream (Ctrl+Opt+Shift+Q) also ends the session on the PC. Default: the
+            session stays warm for a fast resume; end it later from the Control Center (End stream).
   --dry-run prints the plan and the Moonlight command; only read-only probes run.
 Quality defaults (crisp Retina text at 120 Hz): --bitrate 150000 (Kbps), --codec HEVC, YUV 4:4:4 chroma,
 V-Sync + frame pacing, HDR off. Lower --bitrate for remote (non-LAN) streaming.
@@ -81,7 +83,7 @@ case "$TARGET" in
   *) usage >&2; die "Unknown target '${TARGET}'. Use minidev, dev or stop-dev." ;;
 esac
 
-DRY=0 W="" H="" F="" BITRATE=150000 CODEC=HEVC YUV=--yuv444
+DRY=0 W="" H="" F="" BITRATE=150000 CODEC=HEVC YUV=--yuv444 QUIT=--no-quit-after
 while (( $# )); do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -91,6 +93,7 @@ while (( $# )); do
     --bitrate) int "$1" "${2:-}"; BITRATE=$2; shift ;;
     --codec)  case "${2:-}" in HEVC|AV1|H.264|auto) CODEC=$2 ;; *) die "--codec needs HEVC, AV1, H.264 or auto" ;; esac; shift ;;
     --no-yuv444) YUV=--no-yuv444 ;;
+    --end-on-leave) QUIT=--quit-after ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "Unknown option: $1" ;;
   esac
@@ -126,7 +129,7 @@ if [[ $TARGET == dev ]]; then HOST=$DEV_HOST; else HOST=$MINI_HOST; fi
 CMD=("$MOONLIGHT" stream "$HOST" "$APP"
   --resolution "${W}x${H}" --fps "$F" --bitrate "$BITRATE" --display-mode fullscreen
   --video-decoder hardware --video-codec "$CODEC" "$YUV" --no-hdr --vsync --frame-pacing
-  --audio-config stereo --absolute-mouse --no-quit-after --keep-awake)
+  --audio-config stereo --absolute-mouse "$QUIT" --keep-awake)
 
 if (( DRY )); then
   echo "[dry-run] display: $DNAME, native ${DW}x${DH} @ ${DF}Hz -> streaming ${W}x${H} @ ${F}fps, ${BITRATE} Kbps $CODEC ${YUV#--}"
@@ -154,7 +157,7 @@ if [[ $TARGET == dev ]]; then
 else
   if ! apollo_up "$HOST"; then
     notify "Burrow: Starting MiniDev desktop..."
-    "${SSH[@]}" minidev-ts "$PS Start-Service ApolloService" || true
+    "${SSH[@]}" minidev-ts "$PS Start-Service ApolloService" || echo "burrow-stream: Start-Service ApolloService on MiniDev failed (exit $?)" >&2
     wait_apollo "$HOST" || die "Apollo on MiniDev did not open :47989 within 20s."
   fi
 fi

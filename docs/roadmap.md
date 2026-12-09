@@ -11,9 +11,9 @@
 
 ## Milestone 1: Zero-Idle Dev (done)
 
-1. Dev boots with WSL2 off (`T3Code-WSL-Autostart` has no boot/logon triggers and stays Enabled for `t3-coding-mode.ps1`).
+1. Dev boots with WSL2 off (`T3Code-WSL-Autostart` has no boot/logon triggers and stays Enabled for `t3-work-mode.ps1`).
 2. `Synergy Core Daemon` stays `Automatic`.
-3. `ApolloService` is `Manual`: starts on demand (`dev-apollo.sh start`, Control Center, or `stream-dev`) and stops on explicit Stop Apollo or Gaming Mode (`t3-gaming-mode.ps1`).
+3. `ApolloService` is `Manual`: starts on demand (`dev-apollo.sh start`, Control Center, or `stream-dev`) and stops on explicit Stop Apollo or Performance Mode (`t3-performance-mode.ps1`).
 4. Verified: `ApolloService` `DEMAND_START`, stopped at rest; start opens `:47989` in ~4 s; stop closes it with zero residual `sunshine*.exe` processes.
 
 ## Milestone 2: Native Fullscreen Streaming & `Burrow.app` (done)
@@ -42,4 +42,4 @@ Shipped:
 
 1. Zero-dependency Node 24 TypeScript Streamable HTTP server (`mcp-server/`) exposing 7 allowlisted tools over Tailscale Serve `:3040` and Cloudflare Tunnel (`mcp.<domain>`).
 2. Moved local listener from `:3040` to `:3041` to eliminate a boot-time port clash with Tailscale Serve on WSL2 mirrored networking.
-3. Covered by 14 unit tests (`node --test`) verifying auth, origin checks, protocol negotiation, injection rejection, log capping, and Gaming Mode backup guardrails.
+3. Covered by 14 unit tests (`node --test`) verifying auth, origin checks, protocol negotiation, injection rejection, log capping, and Performance Mode backup guardrails.

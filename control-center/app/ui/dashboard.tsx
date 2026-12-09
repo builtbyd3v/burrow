@@ -26,10 +26,22 @@ export function useOverview() {
         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Load failed")),
     [],
   );
+  // Poll while visible, and refresh at once when the tab or app comes back (iOS resumes a frozen page with stale data).
   useEffect(() => {
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
-    return () => clearInterval(t);
+    const onShow = () => document.visibilityState === "visible" && load();
+    // pageshow only for back/forward-cache restores: a normal show already fires visibilitychange.
+    const onRestore = (e: PageTransitionEvent) => e.persisted && load();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("pageshow", onRestore);
+    window.addEventListener("online", onShow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("pageshow", onRestore);
+      window.removeEventListener("online", onShow);
+    };
   }, [load]);
   return { data, error, reload: load };
 }

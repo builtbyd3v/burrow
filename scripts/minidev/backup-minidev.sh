@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manual restic backup: MiniDev -> Dev D:\restic-minidev over SFTP (:2222, Coding Mode only).
+# Manual restic backup: MiniDev -> Dev D:\restic-minidev over SFTP (:2222, Work Mode only).
 # Usage: backup-minidev.sh [--dry-run]. No cron/timer on purpose.
 set -euo pipefail
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
@@ -15,7 +15,7 @@ r() { sudo --preserve-env=RESTIC_PASSWORD restic -r "$RESTIC_REPO" -o "sftp.comm
 log() { echo "$(date -Is) $*" | tee -a "$LOG"; }
 
 if ! nc -z -w 2 "$DEV_HOST" 2222 2>/dev/null; then
-  log "Dev is offline or in Gaming Mode (:2222 closed); skipping backup"; exit 2
+  log "Dev is offline or in Performance Mode (:2222 closed); skipping backup"; exit 2
 fi
 
 if [ $DRY = 1 ]; then
