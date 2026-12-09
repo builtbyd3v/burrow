@@ -182,8 +182,8 @@ export function DevControl({ state, reload }: DevControlProps) {
           disabled={mode.busy || !state}
           onChange={(v) => setPending(v === state ? null : v)}
           options={[
-            { value: "performance", label: "Performance" },
             { value: "work", label: "Work" },
+            { value: "performance", label: "Performance" },
           ]}
         />
       )}
