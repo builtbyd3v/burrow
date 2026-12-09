@@ -137,9 +137,9 @@ export function Segmented<T extends string>({
             aria-checked={active}
             disabled={disabled || o.disabled}
             onClick={() => onChange(o.value)}
-            className={`relative h-9 rounded-full px-4 text-sm font-medium transition-colors duration-150 ease-expo disabled:cursor-not-allowed sm:h-8 ${
+            className={`relative h-9 rounded-full px-4 text-sm font-medium transition-[color,background-color,border-color,transform] active:scale-[0.96] duration-150 ease-expo disabled:cursor-not-allowed disabled:active:scale-100 sm:h-8 ${
               active
-                ? "font-semibold text-bg"
+                ? "cursor-default font-semibold text-bg"
                 : isPending
                   ? "bg-accent/15 text-fg ring-1 ring-inset ring-accent/55"
                   : "text-muted hover:text-fg disabled:hover:text-muted"
@@ -271,7 +271,7 @@ export function StatusFeedback({ result, okText }: { result: ApiResult | null; o
           <button
             type="button"
             onClick={() => setShowLog((v) => !v)}
-            className="text-muted transition-colors duration-150 hover:text-fg"
+            className="text-muted transition-[color,opacity] duration-150 hover:text-fg active:opacity-70"
           >
             {showLog ? "Hide details" : "Details"}
           </button>
