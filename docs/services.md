@@ -52,6 +52,8 @@
 
 ## Stream State & End Stream
 
+- Web stream card: **Both side by side** embeds each PC's `stream.html?hostId=&appId=` (Desktop app) from the bridge. `GET /api/web-stream` logs into the bridge with `~/cloud/secrets` and returns the current host and app ids. Burrow.app (Mac) and the iPhone app open the bridge's `window.open` stream pages in their own in-app view (iPhone: full screen, landscape).
+
 - `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. PC cards show a green Streaming label and one button: red End stream while streaming, else Start stream.
 - `dev-apollo.sh end <host>` calls `POST /api/apps/close` (Apollo restores the physical monitors), falls back to `Restart-Service ApolloService`, then runs `burrow-private.ps1 wake` to wake sleeping monitors.
 - Apollo admin login lives in `~/cloud/secrets/apollo-user` and `apollo-pass` (mode 600, same on both PCs). Apollo keeps one admin session (15 days): the cookie is cached in `~/cloud/state/apollo-<ip>.jar` and status re-logs in at most every 10 min, so logging into the Apollo web UI yourself is not undone every poll.
