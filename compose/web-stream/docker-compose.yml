@@ -1,0 +1,29 @@
+# Moonlight web stream bridge: browser -> WebRTC -> Apollo (MiniDev 127.0.0.1, Dev over tailnet).
+# Tailnet only: Tailscale Serve https :3050 -> 127.0.0.1:3051. Serve's Tailscale-User-Login header is the login.
+# Live copy: /home/devgi/cloud/web-stream/ with .env MINIDEV_TS_IP=<tailscale ip -4>. Run: docker compose up -d
+# Volume web-stream-server holds pairing certs (secret). Never print it.
+name: web-stream
+
+services:
+  moonlight-web:
+    image: mrcreativ3001/moonlight-web-stream:v3.0.2
+    container_name: moonlight-web
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      BIND_ADDRESS: 127.0.0.1:3051
+      FORWARDED_HEADER: Tailscale-User-Login
+      WEBRTC_PORT_RANGE: "40000:40100"
+      WEBRTC_NAT_1TO1_HOST: ${MINIDEV_TS_IP:?set MINIDEV_TS_IP in .env}
+      DISABLE_DEFAULT_WEBRTC_ICE_SERVERS: "true"
+      LOG_LEVEL: info
+    volumes:
+      - server:/moonlight-web/server
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  server:
+    name: web-stream-server

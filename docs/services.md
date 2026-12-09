@@ -29,6 +29,7 @@
 | LiteLLM Gateway | `http://minidev.tailnet.ts.net:4000/v1` | Tailscale / LAN | 1.5g | Single worker; routes `embed` (MiniDev Ollama) and optional `local-fast` (Dev GPU) |
 | Public Demo Tunnel | `https://demo.example.com` (`127.0.0.1:18080`) | Public (Cloudflare) | - | Reverse SSH tunnel filled on demand by Mac `demo <port>` |
 | Apollo (MiniDev & Dev) | `https://<host>:47990` (stream `:47989`) | Tailscale / LAN | - | Apollo 0.4.6 + SudoVDA (`headless_mode = enabled`, `dd_configuration_option = ensure_only_display`). Dev `ApolloService` is `Manual` |
+| Moonlight Web Stream v3.0.2 | `https://minidev.tailnet.ts.net:3050` (`127.0.0.1:3051` -> Serve `:3050`), WebRTC UDP `40000-40100` | Tailscale HTTPS, login = Serve `Tailscale-User-Login` header (auto-created `User` role) | 512m | `compose/web-stream/docker-compose.yml` (live `~/cloud/web-stream/`, volume `web-stream-server` holds pairing certs). Pair: open `:3050`, click the host, copy the PIN, enter it at `https://<host>:47990` PIN page |
 
 ---
 
@@ -47,6 +48,12 @@
 - **Tuning flags**: `-c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048`. Keeps `--fit on` (auto-places MoE layers across VRAM and system RAM with ~1 GiB VRAM headroom) and `--lazy-mode auto` (streams cold tables from NVMe on demand).
 - **Measured on RTX 4070 Ti (12 GB VRAM) + 9800X3D with a 35B-A3B Q4 MoE GGUF**: ~1,100 tok/s prompt eval and ~42 tok/s generation at 2.65k prompt tokens; ~1,650 tok/s prompt eval and 38 to 39 tok/s generation at 48k context with zero swap and steady 10.8 GB VRAM.
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
+
+## Private Mode (Dev & MiniDev)
+
+- Control Center PC cards have a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
+- On: writes `C:\ProgramData\Burrow\private.on` and starts task `BurrowPrivateGuard` (at logon, interactive, highest). The guard installs low-level keyboard and mouse hooks that drop physical input but pass injected input (Moonlight, Synergy), and blanks the monitors every 60 s unless a stream is active (UDP 47998-48000).
+- Off: removes the flag, unregisters the task, and kills the guard process. Off is instant; on asks for confirmation.
 
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)
 
@@ -90,6 +97,7 @@
 - `:443` -> `http://127.0.0.1:3030` (Control Center PWA)
 - `:3021` -> `http://127.0.0.1:3020` (Webtop HTTPS, required by Selkies)
 - `:3040` -> `http://127.0.0.1:3041` (Burrow MCP)
+- `:3050` -> `http://127.0.0.1:3051` (Moonlight Web Stream; trusts the Serve identity header, so `127.0.0.1:3051` must stay loopback-only)
 - **Important**: Never run `tailscale serve reset` on MiniDev; remove individual ports with `tailscale serve --https=<port> off`. WSL2 cannot curl its own Tailscale Serve ports locally; test Serve URLs from MacBook or phone.
 
 ## Backups & Multi-Agent Config Sync

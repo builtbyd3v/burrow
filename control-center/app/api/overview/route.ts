@@ -29,6 +29,10 @@ async function containers(): Promise<Container[]> {
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || a.name.localeCompare(b.name));
 }
 
+// Cached by private-mode.sh on each switch, so the 15 s poll never opens SSH for it.
+const privateOn = (host: string) =>
+  readFile(`${CLOUD}/state/private-${host}`, "utf8").then((t) => t.trim() === "on", () => false);
+
 async function backupLog(): Promise<string[]> {
   try {
     return (await readFile(`${CLOUD}/logs/backup.log`, "utf8")).trimEnd().split("\n").slice(-5);
@@ -96,6 +100,7 @@ export const GET = withAuth(async () => {
     devApollo: oneOf(devApollo.output, ["running", "stopped", "offline"] as const) ? devApollo.output : "offline",
     minidevApollo: minidevApollo.output === "running" ? "running" : "stopped",
     minidevPlugConfigured: Boolean(process.env.VOICEMONKEY_TOKEN?.trim() && process.env.VOICEMONKEY_DEVICE?.trim()),
+    privateMode: { dev: await privateOn("dev"), minidev: await privateOn("minidev") },
     containers: ctrs,
     backupLog: backup,
     coolify: coolifyData,

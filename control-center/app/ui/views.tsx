@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent, type MouseEv
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
 import { CORE_CONTAINERS, type ApolloState, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
 import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
+import { WebStream } from "./web-stream";
 
 const TS = process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net";
 const DEV_TS = process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net";
@@ -215,7 +216,15 @@ const APOLLO_HOST = { minidev: TS, dev: DEV_TS } as const;
 const APOLLO_DOT = { running: "ok", stopped: "off", offline: "off" } as const;
 const APOLLO_LABEL = { running: "Apollo running", stopped: "Apollo stopped", offline: "Apollo off" } as const;
 
-type StreamFooterProps = { host: keyof typeof APOLLO_HOST; apollo: ApolloState | null; online?: boolean; extra?: ReactNode; feedback?: ReactNode };
+type StreamFooterProps = {
+  host: keyof typeof APOLLO_HOST;
+  apollo: ApolloState | null;
+  privateOn: boolean;
+  reload: () => void;
+  online?: boolean;
+  extra?: ReactNode;
+  feedback?: ReactNode;
+};
 
 // Per-browser "End on leave" tick. localStorage can throw (private mode), so it falls back to off.
 const leaveKey = (host: string) => `burrow:end-on-leave:${host}`;
@@ -247,15 +256,23 @@ function useEndOnLeave(host: string) {
 
 // Start stream opens native Moonlight through burrow:// (Mac only), so it and its tick hide on touch devices.
 // End stream works everywhere: it restarts Apollo on the PC, which closes the session Moonlight left running.
-function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFooterProps) {
+function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, feedback }: StreamFooterProps) {
   const [endOnLeave, setEndOnLeave] = useEndOnLeave(host);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [confirmPrivate, setConfirmPrivate] = useState(false);
   const end = useRun();
+  const priv = useRun();
   const name = host === "dev" ? "Dev" : "MiniDev";
 
   async function endStream() {
     await end.go("/api/stream/end", { host });
     setConfirmEnd(false);
+  }
+
+  async function setPrivate(on: boolean) {
+    await priv.go("/api/private", { host, action: on ? "on" : "off" });
+    setConfirmPrivate(false);
+    reload();
   }
 
   return (
@@ -266,9 +283,25 @@ function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFo
           {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
         </span>
         {online && (
-          <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-7 px-2.5 text-xs">
-            Settings
-          </LinkButton>
+          <span className="inline-flex items-center gap-1">
+            {/* Turning Private on asks first (it blocks the desk); turning it off is instant. */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={privateOn}
+              disabled={priv.busy}
+              onClick={() => (privateOn ? setPrivate(false) : setConfirmPrivate((v) => !v))}
+              className="inline-flex h-7 items-center gap-2 rounded-full px-2.5 text-xs text-muted transition-colors duration-150 ease-expo hover:text-fg disabled:opacity-40"
+            >
+              <span className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors duration-150 ${privateOn ? "bg-accent" : "bg-raised"}`}>
+                <span className={`absolute left-0 top-0.5 size-3 rounded-full bg-fg transition-transform duration-150 ease-expo ${privateOn ? "translate-x-3.5" : "translate-x-0.5"}`} />
+              </span>
+              {priv.busy ? "Switching…" : "Private"}
+            </button>
+            <LinkButton tone="ghost" href={`https://${APOLLO_HOST[host]}:47990`} className="h-7 px-2.5 text-xs">
+              Settings
+            </LinkButton>
+          </span>
         )}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -300,12 +333,23 @@ function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFo
         onCancel={() => setConfirmEnd(false)}
       />
       <StatusFeedback result={end.result} okText={`Stream on ${name} ended`} />
+      <ModeConfirm
+        text={confirmPrivate ? `Blank ${name}'s monitors and block its physical keyboard and mouse? Moonlight and Synergy keep working.` : null}
+        busy={priv.busy}
+        confirmLabel="Turn on"
+        busyLabel="Switching…"
+        onConfirm={() => setPrivate(true)}
+        onCancel={() => setConfirmPrivate(false)}
+      />
+      <StatusFeedback result={priv.result} okText={privateOn ? `Private on for ${name}` : `Private off for ${name}`} />
       {feedback}
     </div>
   );
 }
 
-function MiniDevStreamFooter({ apollo, plugConfigured }: { apollo: Exclude<ApolloState, "offline"> | null; plugConfigured: boolean }) {
+type MiniDevStreamFooterProps = { apollo: Exclude<ApolloState, "offline"> | null; plugConfigured: boolean; privateOn: boolean; reload: () => void };
+
+function MiniDevStreamFooter({ apollo, plugConfigured, privateOn, reload }: MiniDevStreamFooterProps) {
   const [confirm, setConfirm] = useState(false);
   const plug = useRun();
 
@@ -318,6 +362,8 @@ function MiniDevStreamFooter({ apollo, plugConfigured }: { apollo: Exclude<Apoll
     <StreamFooter
       host="minidev"
       apollo={apollo}
+      privateOn={privateOn}
+      reload={reload}
       extra={
         plugConfigured ? (
           <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => setConfirm((v) => !v)}>
@@ -342,7 +388,9 @@ function MiniDevStreamFooter({ apollo, plugConfigured }: { apollo: Exclude<Apoll
   );
 }
 
-function DevStreamFooter({ apollo, online, reload }: { apollo: ApolloState | null; online: boolean; reload: () => void }) {
+type DevStreamFooterProps = { apollo: ApolloState | null; online: boolean; privateOn: boolean; reload: () => void };
+
+function DevStreamFooter({ apollo, online, privateOn, reload }: DevStreamFooterProps) {
   const [lastAction, setLastAction] = useState<"start" | "stop" | null>(null);
   const act = useRun();
   const running = apollo === "running";
@@ -358,6 +406,8 @@ function DevStreamFooter({ apollo, online, reload }: { apollo: ApolloState | nul
     <StreamFooter
       host="dev"
       apollo={apollo}
+      privateOn={privateOn}
+      reload={reload}
       online={online}
       extra={
         apollo && apollo !== "offline" ? (
@@ -398,7 +448,7 @@ export function OverviewView({ data, reload }: ViewProps) {
           <p className="mt-4 text-sm text-muted">{data ? "Host metrics unavailable." : "Loading metrics…"}</p>
         )}
         <div className="mt-auto">
-          <MiniDevStreamFooter apollo={data?.minidevApollo ?? null} plugConfigured={data?.minidevPlugConfigured ?? false} />
+          <MiniDevStreamFooter apollo={data?.minidevApollo ?? null} plugConfigured={data?.minidevPlugConfigured ?? false} privateOn={data?.privateMode.minidev ?? false} reload={reload} />
         </div>
       </Card>
 
@@ -417,8 +467,12 @@ export function OverviewView({ data, reload }: ViewProps) {
           </div>
         ) : null}
         <div className="mt-auto">
-          <DevStreamFooter apollo={data?.devApollo ?? null} online={dev !== null && dev !== "offline"} reload={reload} />
+          <DevStreamFooter apollo={data?.devApollo ?? null} online={dev !== null && dev !== "offline"} privateOn={data?.privateMode.dev ?? false} reload={reload} />
         </div>
+      </Card>
+
+      <Card title="Web stream" className="lg:col-span-6">
+        <WebStream />
       </Card>
 
       <Card title="Services" className="lg:col-span-4">
