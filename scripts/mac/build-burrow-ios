@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# build-burrow-ios: build, sign, install, and launch apps/burrow-ios on a plugged-in iPhone.
+# Usage: build-burrow-ios [--device <UDID|CoreDeviceID>] [--no-install] [--no-launch]
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/../../apps/burrow-ios" && pwd)"
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+
+HOST="${BURROW_MINIDEV_HOST:-minidev.tailnet.ts.net}"
+BUNDLE_ID="${BURROW_IOS_BUNDLE_ID:-${BURROW_BUNDLE_ID:-com.burrow.app}.ios}"
+TEAM_ID="${BURROW_IOS_TEAM_ID:-}"
+DEVICE_ID=""
+DO_INSTALL=1
+DO_LAUNCH=1
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --device) DEVICE_ID="$2"; shift 2 ;;
+    --no-install) DO_INSTALL=0; DO_LAUNCH=0; shift ;;
+    --no-launch) DO_LAUNCH=0; shift ;;
+    *) echo "Unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ -z $TEAM_ID ]]; then
+  TEAM_ID="$(security find-certificate -c "Apple Development:" -p 2>/dev/null \
+    | openssl x509 -noout -subject 2>/dev/null \
+    | sed -n 's/.*OU=\([^/]*\).*/\1/p' | head -n1 || true)"
+fi
+if [[ -z $TEAM_ID ]]; then
+  echo "No Apple Development Team ID found. Set BURROW_IOS_TEAM_ID or sign in to Xcode." >&2
+  exit 1
+fi
+
+if [[ $DO_INSTALL -eq 1 && -z $DEVICE_ID ]]; then
+  DEV_JSON="$(mktemp)"
+  xcrun devicectl list devices --json-output "$DEV_JSON" >/dev/null
+  DEVICE_ID="$(python3 - "$DEV_JSON" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+for d in data.get("result", {}).get("devices", []):
+    hw = d.get("hardwareProperties", {})
+    conn = d.get("connectionProperties", {})
+    if hw.get("reality") == "physical" and hw.get("deviceType") == "iPhone" and conn.get("pairingState") == "paired":
+        if conn.get("transportType") == "wired" or conn.get("tunnelState") in ("connected", "available"):
+            print(d.get("identifier") or hw.get("udid") or "")
+            break
+PY
+)"
+  rm -f "$DEV_JSON"
+  if [[ -z $DEVICE_ID ]]; then
+    echo "No connected paired iPhone found. Plug in your iPhone and unlock it." >&2
+    exit 1
+  fi
+fi
+
+SECRETS_FILE="$SRC/Resources/local-secrets.json"
+mkdir -p "$SRC/Resources"
+cleanup() { rm -f "$SECRETS_FILE"; }
+trap cleanup EXIT
+
+# Pull Control Center password + optional Voice Monkey creds from MiniDev without printing them.
+ssh -o BatchMode=yes -o ConnectTimeout=8 minidev-docker \
+  'grep -E "^(CONTROL_CENTER_PASSWORD|VOICEMONKEY_TOKEN|VOICEMONKEY_DEVICE)=" ~/cloud/.env 2>/dev/null || true' \
+  | python3 -c '
+import json, os, sys
+host, out = sys.argv[1], sys.argv[2]
+vals = {}
+for line in sys.stdin:
+    line = line.strip()
+    if "=" in line and not line.startswith("#"):
+        k, v = line.split("=", 1)
+        vals[k] = v.strip().strip("\"").strip("\x27")
+if not vals.get("CONTROL_CENTER_PASSWORD"):
+    sys.stderr.write("ERROR: failed to read CONTROL_CENTER_PASSWORD from MiniDev ~/cloud/.env\n")
+    sys.exit(1)
+payload = {
+    "controlCenterURL": f"https://{host}",
+    "password": vals["CONTROL_CENTER_PASSWORD"],
+    "voiceMonkeyToken": vals.get("VOICEMONKEY_TOKEN", ""),
+    "voiceMonkeyDevice": vals.get("VOICEMONKEY_DEVICE", ""),
+}
+with open(out, "w") as f:
+    json.dump(payload, f)
+os.chmod(out, 0o600)
+print("Bundled secrets: password=%dch, vm_token=%dch, vm_device=%dch" % (
+    len(payload["password"]), len(payload["voiceMonkeyToken"]), len(payload["voiceMonkeyDevice"])
+))
+' "$HOST" "$SECRETS_FILE"
+
+swift "$SRC/make-icon.swift" "$SRC/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+(cd "$SRC" && xcodegen generate --quiet)
+
+BUILD_DIR="$SRC/build"
+xcodebuild \
+  -project "$SRC/Burrow.xcodeproj" \
+  -scheme Burrow \
+  -configuration Release \
+  -destination "generic/platform=iOS" \
+  -derivedDataPath "$BUILD_DIR" \
+  -allowProvisioningUpdates \
+  DEVELOPMENT_TEAM="$TEAM_ID" \
+  BURROW_IOS_BUNDLE_ID="$BUNDLE_ID" \
+  BURROW_CONTROL_CENTER_URL="https://$HOST" \
+  build
+
+APP_PATH="$BUILD_DIR/Build/Products/Release-iphoneos/Burrow.app"
+if [[ ! -d $APP_PATH ]]; then
+  echo "Expected built app at $APP_PATH" >&2
+  exit 1
+fi
+
+echo "Built $APP_PATH (bundle: $BUNDLE_ID, team: $TEAM_ID)"
+
+if [[ $DO_INSTALL -eq 1 ]]; then
+  xcrun devicectl device install app --device "$DEVICE_ID" "$APP_PATH"
+  echo "Installed on device $DEVICE_ID"
+fi
+
+if [[ $DO_LAUNCH -eq 1 ]]; then
+  xcrun devicectl device process launch --terminate-existing --device "$DEVICE_ID" "$BUNDLE_ID" || true
+fi

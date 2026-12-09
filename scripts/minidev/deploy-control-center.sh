@@ -12,6 +12,13 @@ esac
 REPO="${BURROW_REPO_DIR:-$HOME/code/burrow}"
 LIVE="${BURROW_CLOUD_DIR:-$HOME/cloud}"
 if [ -z "$N" ]; then
+  # Export only non-secret public host/domain keys so Next.js bakes NEXT_PUBLIC_* into the client bundle.
+  if [ -f "$LIVE/.env" ]; then
+    while IFS='=' read -r k v; do
+      v="${v%$'\r'}"; v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+      export "$k=$v"
+    done < <(grep -E '^(NEXT_PUBLIC_[A-Z0-9_]+|BURROW_(DOMAIN|MINIDEV_HOST|DEV_HOST))=' "$LIVE/.env" || true)
+  fi
   cd "$REPO/control-center"
   npm ci --no-audit --no-fund
   npm run build

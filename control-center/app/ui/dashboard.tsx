@@ -1,23 +1,13 @@
 "use client";
 
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { THEMES, type Overview, type Theme } from "@/lib/types";
-import { BlurTitle, EXPO, SPRING } from "./bits";
+import { useCallback, useEffect, useState } from "react";
+import type { Overview } from "@/lib/types";
+import { BlurTitle, Dot, EXPO, SPRING } from "./bits";
 import { DeployView, OverviewView, ServicesView } from "./views";
 
 const TABS = ["Overview", "Services", "Deploy"] as const;
 type Tab = (typeof TABS)[number];
-
-// Tile color + accent dot per theme, as literal classes so Tailwind emits them.
-const SWATCH: Record<Theme, string> = {
-  samehere: "bg-[#141518] *:bg-[#4f9fe8]",
-  noir: "bg-[#111115] *:bg-[#ff6319]",
-  spacex: "bg-[#000000] *:bg-[#f0f0fa]",
-  slate: "bg-[#151821] *:bg-[#e2e8f0]",
-  porcelain: "bg-[#ffffff] *:bg-[#1d63ed]",
-  alabaster: "bg-[#faf8f4] *:bg-[#d95d39]",
-};
 
 export function useOverview() {
   const [data, setData] = useState<Overview | null>(null);
@@ -44,45 +34,6 @@ export function useOverview() {
   return { data, error, reload: load };
 }
 
-// The theme lives on <html data-theme> (set before paint by layout.tsx), so the
-// picker reads it as an external store instead of mirroring it in state.
-function subscribeTheme(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  return () => observer.disconnect();
-}
-const readTheme = () => document.documentElement.dataset.theme ?? "samehere";
-const serverTheme = () => "samehere";
-
-function applyTheme(t: Theme) {
-  document.documentElement.dataset.theme = t;
-  try {
-    localStorage.setItem("hc-theme", t);
-  } catch {}
-}
-
-function ThemePicker() {
-  const theme = useSyncExternalStore(subscribeTheme, readTheme, serverTheme);
-  return (
-    <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Theme">
-      {THEMES.map((t) => (
-        <motion.button
-          key={t}
-          role="radio"
-          aria-checked={theme === t}
-          aria-label={`${t} theme`}
-          title={t}
-          whileTap={{ scale: 0.9 }}
-          onClick={() => applyTheme(t)}
-          className={`grid size-6 place-items-center rounded-full border transition-colors duration-200 ${SWATCH[t]} ${theme === t ? "border-fg" : "border-line hover:border-muted"}`}
-        >
-          <span className="size-2 rounded-full" />
-        </motion.button>
-      ))}
-    </div>
-  );
-}
-
 export function Dashboard() {
   const [tab, setTab] = useState<Tab>("Overview");
   const { data, error, reload } = useOverview();
@@ -94,34 +45,41 @@ export function Dashboard() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto max-w-6xl px-4 pb-16 pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-6">
-        <header className="flex flex-wrap items-end justify-between gap-4">
+      <div className="mx-auto max-w-5xl px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-6">
+        <header className="flex items-center justify-between gap-4">
           <div>
-            <BlurTitle text="Burrow" className="text-3xl font-semibold tracking-tight sm:text-4xl" />
-            <p className="mt-1 text-sm text-muted">
-              {error ? <span className="text-bad">Live data unavailable: {error}</span> : data ? `Updated ${new Date(data.at).toLocaleTimeString()}` : "Loading live data"}
+            <BlurTitle text="Burrow" className="text-3xl font-semibold tracking-[-0.03em] text-fg" />
+            <p className="mt-1 flex items-center gap-2 text-xs text-muted tabular-nums">
+              <Dot state={error ? "bad" : data ? "ok" : "off"} />
+              {error ? (
+                <span className="text-bad">Offline: {error}</span>
+              ) : data ? (
+                `Updated ${new Date(data.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+              ) : (
+                "Connecting…"
+              )}
             </p>
           </div>
-          <div className="flex items-center gap-4">
-            <ThemePicker />
-            <button onClick={logout} className="text-sm text-muted transition-colors duration-200 hover:text-fg">
-              Sign out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={logout}
+            className="h-9 rounded-full border border-line bg-surface px-4 text-xs font-medium text-muted transition-colors duration-150 ease-expo hover:border-fg/20 hover:text-fg"
+          >
+            Sign out
+          </button>
         </header>
 
-        <nav className="mt-6 overflow-x-auto" aria-label="Views">
-          <div className="inline-flex rounded-ctl border border-line bg-surface p-1">
+        <nav className="mt-6" aria-label="Views">
+          <div className="inline-flex rounded-full border border-line bg-surface p-1">
             {TABS.map((t) => (
               <button
                 key={t}
+                type="button"
                 onClick={() => setTab(t)}
                 aria-current={tab === t ? "page" : undefined}
-                className={`relative h-9 rounded-[calc(var(--r-ctl)-3px)] px-4 text-sm font-medium transition-colors duration-200 ${tab === t ? "text-[var(--btn-fg)]" : "text-muted hover:text-fg"}`}
+                className={`relative h-9 rounded-full px-4 text-sm font-medium transition-colors duration-150 ease-expo ${tab === t ? "font-semibold text-bg" : "text-muted hover:text-fg"}`}
               >
-                {tab === t && (
-                  <motion.span layoutId="tab-pill" transition={SPRING} className="absolute inset-0 rounded-[inherit] border border-[var(--btn-border)] bg-[var(--btn-bg)]" />
-                )}
+                {tab === t && <motion.span layoutId="tab-pill" transition={SPRING} className="absolute inset-0 rounded-full bg-fg" />}
                 <span className="relative">{t}</span>
               </button>
             ))}
@@ -131,10 +89,10 @@ export function Dashboard() {
         <AnimatePresence mode="wait" initial={false}>
           <motion.main
             key={tab}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.35, ease: EXPO }}
+            transition={{ duration: 0.24, ease: EXPO }}
             className="mt-6"
           >
             {tab === "Overview" && <OverviewView data={data} reload={reload} />}

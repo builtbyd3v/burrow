@@ -33,6 +33,7 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
 - **MiniDev `~/.ssh/config` aliases**:
   - `dev-win`: Dev Windows `:22` (dedicated key `~/.ssh/id_ed25519_backup`, safe in Gaming Mode).
   - `dev-d`: Dev WSL2 `:2222` (same key, Coding Mode only, used by `restic` and `swap-stack.sh`).
+  - `minidev-win`: MiniDev Windows `:22` (`127.0.0.1`, same key, optional elevated bridge so `minidev-mode.sh` can stop/start `ApolloService`).
 - **Auth policy**: key-only SSH on both WSL2 `:2222` hosts; password login is disabled.
 - **SSH gotcha**: aliases that use `RemoteCommand` to enter WSL cannot accept an inline command argument. Use `ssh minidev-docker '<cmd>'` / `ssh dev-docker '<cmd>'` (direct WSL2 `sshd` on `:2222`) or heredocs.
 
@@ -52,6 +53,7 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
   - `sshd` (`Automatic`), `Tailscale` (`Automatic`), `Synergy Core Daemon` (`Automatic`), `ApolloService` (`Manual`, stopped at boot; started by `dev-apollo.sh start` and stopped by `dev-apollo.sh stop` or Gaming Mode).
   - Scheduled task: `T3Code-WSL-Autostart` (S4U, Highest, **no triggers**, kept Enabled). Runs only when `t3-coding-mode.ps1` calls `Start-ScheduledTask`. `t3-gaming-mode.ps1` stops it, stops `ApolloService`, and runs `wsl --shutdown`.
 - **MiniDev headless ergonomics**:
+  - WSL2 boot order: `T3Code-WSL-Autostart` runs `C:\ProgramData\wsl-autostart.ps1` (`scripts/windows/wsl-autostart.ps1`), which waits up to 45 s for `ApolloService` to listen on `:47989` and `:48010` before starting WSL2 so mirrored networking's 4,096-port ephemeral block cannot collide with Apollo.
   - RGB off: OpenRGB + PawnIO with a SYSTEM scheduled task (`RGB Lights Off`) running `OpenRGB.exe --noautoconnect --mode static --color 000000` 30 s after boot so RAM RGB without onboard memory stays dark after power-ups.
 - **Dev `.wslconfig`**:
   - `memory=25GB`, `processors=14`, `swap=8GB`, `networkingMode=mirrored`, `vmIdleTimeout=-1`, `autoMemoryReclaim=gradual`. MiniDev stays at 10 GB.

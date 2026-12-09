@@ -28,6 +28,15 @@ export type HostMetrics = {
   tailscaleCertExpiry: string | null;
 };
 
+export type MiniDevState = "coding" | "streaming";
+export type MiniDevStatus = {
+  state: MiniDevState;
+  docker: boolean;
+  cloudflared: boolean;
+  t3code: boolean;
+  apollo: boolean;
+  checkedAt: string;
+};
 export type DevState = "offline" | "gaming" | "coding";
 export type DevStatus = { state: DevState; checkedAt: string };
 export type ApolloState = "running" | "stopped" | "offline";
@@ -47,17 +56,17 @@ export type Named = { uuid: string; name: string };
 
 export type Overview = {
   host: HostMetrics | null;
+  devHost: HostMetrics | null;
+  minidevMode: MiniDevStatus | null;
   dev: DevStatus | null;
   devApollo: ApolloState;
   minidevApollo: Exclude<ApolloState, "offline">;
+  minidevPlugConfigured: boolean;
   containers: Container[];
   backupLog: string[];
   coolify: { version: string | null; apps: CoolifyApp[]; servers: Named[]; projects: Named[]; error: string | null };
   at: string;
 };
-
-export const THEMES = ["samehere", "noir", "spacex", "slate", "porcelain", "alabaster"] as const;
-export type Theme = (typeof THEMES)[number];
 
 // Stopping these takes Coolify, its proxy, or every *.<domain> app down.
 export const CORE_CONTAINERS = [

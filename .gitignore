@@ -15,6 +15,9 @@ backups/
 /logs/
 tsconfig.tsbuildinfo
 .DS_Store
+apps/burrow-ios/Burrow.xcodeproj/
+apps/burrow-ios/build/
+apps/burrow-ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
 # Local agent / scratch files
 CLAUDE.md
