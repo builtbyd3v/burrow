@@ -213,8 +213,8 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
 
 const APOLLO_HOST = { minidev: TS, dev: DEV_TS } as const;
 // Dev offline is its normal zero-idle state, not a fault.
-const APOLLO_DOT = { running: "ok", stopped: "off", offline: "off" } as const;
-const APOLLO_LABEL = { running: "Apollo running", stopped: "Apollo stopped", offline: "Apollo off" } as const;
+const APOLLO_DOT = { streaming: "ok", running: "off", stopped: "off", offline: "off" } as const;
+const APOLLO_LABEL = { streaming: "Streaming", running: "Not streaming", stopped: "Apollo stopped", offline: "Apollo off" } as const;
 
 type StreamFooterProps = {
   host: keyof typeof APOLLO_HOST;
@@ -254,8 +254,9 @@ function useEndOnLeave(host: string) {
   return [value, set] as const;
 }
 
-// Start stream opens native Moonlight through burrow:// (Mac only), so it and its tick hide on touch devices.
-// End stream works everywhere: it restarts Apollo on the PC, which closes the session Moonlight left running.
+// One stream button: End stream (red) while Apollo has a session open, else Start stream (accent).
+// Start opens native Moonlight through burrow:// (Mac only), so it and its tick hide on touch devices.
+// End works everywhere: Apollo closes the session Moonlight left running and the monitors come back.
 function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, feedback }: StreamFooterProps) {
   const [endOnLeave, setEndOnLeave] = useEndOnLeave(host);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -264,9 +265,12 @@ function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, f
   const priv = useRun();
   const name = host === "dev" ? "Dev" : "MiniDev";
 
+  const streaming = apollo === "streaming";
+
   async function endStream() {
     await end.go("/api/stream/end", { host });
     setConfirmEnd(false);
+    reload();
   }
 
   async function setPrivate(on: boolean) {
@@ -278,8 +282,10 @@ function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, f
   return (
     <div className="mt-5 border-t border-line pt-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2 text-xs text-muted">
-          <Dot state={apollo ? APOLLO_DOT[apollo] : "off"} />
+        <span className={`inline-flex items-center gap-2 text-xs ${streaming ? "font-medium text-ok" : "text-muted"}`}>
+          <span className={streaming ? "inline-flex animate-pulse" : "inline-flex"}>
+            <Dot state={apollo ? APOLLO_DOT[apollo] : "off"} />
+          </span>
           {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
         </span>
         {online && (
@@ -305,27 +311,27 @@ function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, f
         )}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {/* Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". */}
-        <span className="hidden items-center gap-3 [@media(hover:hover)]:inline-flex">
-          <LinkButton tone="quiet" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
-            Start stream
-          </LinkButton>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
-            <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
-            End on leave
-          </label>
-        </span>
-        <span className="ml-auto inline-flex items-center gap-2">
-          {apollo === "running" && (
-            <Button tone="ghost" className="h-8 px-3 text-xs" disabled={end.busy} onClick={() => setConfirmEnd((v) => !v)}>
-              {end.busy ? "Ending…" : "End stream"}
-            </Button>
-          )}
-          {extra}
-        </span>
+        {streaming ? (
+          <Button tone="danger" className="h-8 px-3.5 text-xs" disabled={end.busy} onClick={() => setConfirmEnd((v) => !v)}>
+            {end.busy ? "Ending…" : "End stream"}
+          </Button>
+        ) : (
+          // Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". The poll sees the new session
+          // within 15 s; the extra reload after Moonlight connects shows it sooner.
+          <span className="hidden items-center gap-3 [@media(hover:hover)]:inline-flex" onClick={() => setTimeout(reload, 10_000)}>
+            <LinkButton tone="primary" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
+              Start stream
+            </LinkButton>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+              <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
+              End on leave
+            </label>
+          </span>
+        )}
+        <span className="ml-auto inline-flex items-center gap-2">{extra}</span>
       </div>
       <ModeConfirm
-        text={confirmEnd ? `End the stream session on ${name}? Apollo restarts in about 7 s.` : null}
+        text={confirmEnd ? `End the stream on ${name}? Its monitors come back on.` : null}
         busy={end.busy}
         confirmLabel="End"
         busyLabel="Ending…"
@@ -393,7 +399,7 @@ type DevStreamFooterProps = { apollo: ApolloState | null; online: boolean; priva
 function DevStreamFooter({ apollo, online, privateOn, reload }: DevStreamFooterProps) {
   const [lastAction, setLastAction] = useState<"start" | "stop" | null>(null);
   const act = useRun();
-  const running = apollo === "running";
+  const running = apollo === "running" || apollo === "streaming";
 
   async function toggle() {
     const next = running ? "stop" : "start";

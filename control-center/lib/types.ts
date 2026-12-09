@@ -39,7 +39,7 @@ export type MiniDevStatus = {
 };
 export type DevState = "offline" | "performance" | "work";
 export type DevStatus = { state: DevState; checkedAt: string };
-export type ApolloState = "running" | "stopped" | "offline";
+export type ApolloState = "streaming" | "running" | "stopped" | "offline";
 
 export type Container = {
   name: string;
