@@ -250,9 +250,16 @@ function CheckIcon() {
   );
 }
 
+// Successes fade out after 5 s (unless Details is open); failures stay until the next action.
 export function StatusFeedback({ result, okText }: { result: ApiResult | null; okText?: string }) {
   const [showLog, setShowLog] = useState(false);
-  if (!result) return null;
+  const [dismissed, setDismissed] = useState<ApiResult | null>(null);
+  useEffect(() => {
+    if (!result?.ok || showLog) return;
+    const t = setTimeout(() => setDismissed(result), 5_000);
+    return () => clearTimeout(t);
+  }, [result, showLog]);
+  if (!result || dismissed === result) return null;
   const label = result.ok ? (okText ?? result.message ?? "Done") : (result.error ?? `Failed (exit ${result.exitCode ?? "?"})`);
   const hasOutput = Boolean(result.output?.trim());
   return (

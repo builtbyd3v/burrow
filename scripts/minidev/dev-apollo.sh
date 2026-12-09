@@ -8,7 +8,7 @@ set -euo pipefail
 cfg() { local v; v=$(sed -n "s/^$1=['\"]*\([^'\"]*\)['\"]*$/\1/p" "${BURROW_CLOUD_DIR:-$HOME/cloud}/.env" 2>/dev/null | head -1); echo "${!1:-${v:-$2}}"; }
 H=$(cfg BURROW_DEV_HOST dev.tailnet.ts.net)
 CLOUD="${BURROW_CLOUD_DIR:-$HOME/cloud}"
-usage() { echo "Usage: dev-apollo.sh <start|stop|status> | status minidev | end <dev|minidev> | pin <dev|minidev> <PIN> <name>"; }
+usage() { echo "Usage: dev-apollo.sh <start|stop|status> | status minidev | launch|end <dev|minidev> | pin <dev|minidev> <PIN> <name>"; }
 up() { nc -z -w "${3:-2}" "$1" "$2" >/dev/null 2>&1; }
 svc() { ssh -o BatchMode=yes -o ConnectTimeout=5 dev-win "powershell -NoProfile -NonInteractive -Command $1-Service -Name ApolloService -ErrorAction Stop ${2:-}" | tr -d '\r'; }
 need_dev() { up "$H" 22 || { echo "Dev Windows SSH :22 unreachable (Dev off?). Wake Dev first." >&2; exit 2; }; }
@@ -56,6 +56,20 @@ case "${1:-} ${2:-}" in
     sleep 2
     ssh -o BatchMode=yes -o ConnectTimeout=5 "$bridge" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File burrow-private.ps1 wake" 2>/dev/null | tr -d '\r' | grep -v '^#< CLIXML\|^<Objs' || true
     echo "Stream on $2 ended ($how)." ;;
+  # Start the Desktop session before a web view joins it, so the page never waits on a cold boot.
+  "launch dev"|"launch minidev")
+    if [ "$2" = dev ]; then
+      need_dev
+      up "$H" 47989 || { svc Start; wait_port 0 || { echo "ApolloService started but :47989 is not open after 15s." >&2; exit 1; }; }
+    else
+      H=127.0.0.1; up "$H" 47989 || { echo "Apollo on minidev is not running." >&2; exit 1; }
+    fi
+    streaming "$H" && { echo "$2 is already streaming."; exit 0; }
+    uuid=$(api "$H" GET /api/apps | jq -r '.apps[] | select(.name == "Desktop") | .uuid' | head -1)
+    [ -n "$uuid" ] || { echo "No Desktop app on $2 (or Apollo login failed)." >&2; exit 1; }
+    api "$H" POST /api/apps/launch "$(jq -nc --arg u "$uuid" '{uuid: $u}')" >/dev/null || { echo "Apollo on $2 refused the launch." >&2; exit 1; }
+    for _ in $(seq 10); do streaming "$H" && { echo "Stream on $2 started."; exit 0; }; sleep 1; done
+    echo "Launch sent but $2 is not streaming after 10 s." >&2; exit 1 ;;
   # Enter a Moonlight pairing PIN on Apollo (what the :47990 PIN page does).
   "pin dev"|"pin minidev")
     [ "$2" = dev ] || H=127.0.0.1
