@@ -297,7 +297,7 @@ function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, f
               aria-checked={privateOn}
               disabled={priv.busy}
               onClick={() => (privateOn ? setPrivate(false) : setConfirmPrivate((v) => !v))}
-              className="inline-flex h-7 items-center gap-2 rounded-full px-2.5 text-xs text-muted transition-colors duration-150 ease-expo hover:text-fg disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-2 rounded-full px-2.5 text-xs text-muted transition-[color,background-color,border-color,transform] active:scale-[0.96] duration-150 ease-expo hover:bg-raised/70 hover:text-fg disabled:opacity-40"
             >
               <span className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors duration-150 ${privateOn ? "bg-accent" : "bg-raised"}`}>
                 <span className={`absolute left-0 top-0.5 size-3 rounded-full bg-fg transition-transform duration-150 ease-expo ${privateOn ? "translate-x-3.5" : "translate-x-0.5"}`} />
@@ -322,7 +322,7 @@ function StreamFooter({ host, apollo, privateOn, reload, online = true, extra, f
             <LinkButton tone="primary" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
               Start stream
             </LinkButton>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted transition-colors duration-150 hover:text-fg">
               <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
               End on leave
             </label>
@@ -527,7 +527,7 @@ function SwapStack() {
       <div className="flex flex-wrap items-center gap-3">
         <Segmented id="swap-stack" label="Stack" value={stack} onChange={setStack} options={[{ value: "batch2-sandboxes", label: "Sandboxes" }, { value: "batch3-hub", label: "Hub" }]} />
         <Segmented id="swap-dir" label="Direction" value={direction} onChange={setDirection} options={[{ value: "to-dev", label: "To Dev" }, { value: "to-minidev", label: "To MiniDev" }]} />
-        <label className="inline-flex items-center gap-2 text-sm">
+        <label className="inline-flex items-center gap-2 text-sm text-fg/85 transition-colors duration-150 hover:text-fg">
           <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} className="size-4 accent-[var(--accent)]" />
           Dry run
         </label>
@@ -649,7 +649,7 @@ function AppEditor({ uuid, reload }: AppEditorProps) {
             {envs.map((e) => (
               <li key={e.uuid} className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-raised pl-3 pr-1 font-mono text-xs">
                 {e.key}
-                <button type="button" disabled={env.busy} onClick={() => removeEnv(e)} aria-label={`Remove ${e.key}`} className="grid size-5 place-items-center rounded-full text-muted transition-colors duration-200 hover:bg-bad/15 hover:text-bad disabled:opacity-40">
+                <button type="button" disabled={env.busy} onClick={() => removeEnv(e)} aria-label={`Remove ${e.key}`} className="grid size-5 place-items-center rounded-full text-muted transition-[color,background-color,transform] duration-200 hover:bg-bad/15 hover:text-bad active:scale-90 disabled:opacity-40">
                   ×
                 </button>
               </li>
@@ -751,7 +751,7 @@ function RepoPicker({ data, selected, onPick }: RepoPickerProps) {
               <button
                 type="button"
                 onClick={() => onPick(r)}
-                className={`flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-sm transition-colors duration-200 first:border-t-0 ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised/60 hover:text-fg"}`}
+                className={`flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-sm transition-colors duration-200 first:border-t-0 ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised/60 hover:text-fg active:bg-raised"}`}
               >
                 <span className="min-w-0 flex-1 truncate font-medium">{r.fullName}</span>
                 <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${r.isPrivate ? "border-accent/40 text-accent" : "border-line text-muted"}`}>{r.isPrivate ? "Private" : "Public"}</span>
@@ -820,7 +820,7 @@ export function DeployView({ data, reload }: ViewProps) {
             <div className="flex items-center justify-between gap-3">
               <span>Repository</span>
               {gh?.connected && (
-                <button type="button" onClick={() => switchMode(source === "public" ? "github-app" : "public")} className="text-xs text-muted underline-offset-2 transition-colors duration-200 hover:text-fg hover:underline">
+                <button type="button" onClick={() => switchMode(source === "public" ? "github-app" : "public")} className="text-xs text-muted underline-offset-2 transition-[color,opacity] duration-200 hover:text-fg hover:underline active:opacity-70">
                   {source === "public" ? `Pick from ${gh.appName ?? "GitHub App"}` : "Custom public GitHub URL"}
                 </button>
               )}
@@ -926,7 +926,7 @@ export function DeployView({ data, reload }: ViewProps) {
             [`*.${ZONE}`, "Coolify Traefik on :80"],
           ].map(([host, to]) => (
             <li key={host} className="flex items-center justify-between gap-3">
-              {host.startsWith("*") ? <span className="font-medium">{host}</span> : <a href={`https://${host}`} target="_blank" rel="noreferrer" className="font-medium transition-colors duration-200 hover:text-accent">{host}</a>}
+              {host.startsWith("*") ? <span className="font-medium">{host}</span> : <a href={`https://${host}`} target="_blank" rel="noreferrer" className="font-medium transition-[color,opacity] duration-200 hover:text-accent active:opacity-70">{host}</a>}
               <span className="text-muted">{to}</span>
             </li>
           ))}

@@ -66,3 +66,15 @@ body {
   font-family: var(--font-mono);
   font-feature-settings: "zero" 0;
 }
+
+/* Tailwind v4 leaves buttons on the arrow cursor while links get the hand: every clickable element gets the hand. */
+@layer base {
+  button:not(:disabled),
+  [role="switch"],
+  select,
+  summary,
+  input[type="checkbox"],
+  label:has(> input[type="checkbox"]) {
+    cursor: pointer;
+  }
+}
