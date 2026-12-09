@@ -290,18 +290,16 @@ function StreamFooter({ host, apollo, online = true, extra, feedback }: StreamFo
           {apollo ? APOLLO_LABEL[apollo] : "Checking Apollo"}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          <LinkButton
-            tone="quiet"
-            href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`}
-            newTab={false}
-            className="hidden h-8 px-3.5 text-xs [@media(hover:hover)]:inline-flex"
-          >
-            Start stream
-          </LinkButton>
-          <label className="hidden cursor-pointer items-center gap-1.5 text-xs text-muted [@media(hover:hover)]:inline-flex">
-            <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
-            End on leave
-          </label>
+          {/* Wrapper, not a class on LinkButton: its own inline-flex would beat "hidden". */}
+          <span className="hidden items-center gap-2 [@media(hover:hover)]:inline-flex">
+            <LinkButton tone="quiet" href={`burrow://stream/${host}${endOnLeave ? "?end-on-leave=1" : ""}`} newTab={false} className="h-8 px-3.5 text-xs">
+              Start stream
+            </LinkButton>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+              <input type="checkbox" checked={endOnLeave} onChange={(e) => setEndOnLeave(e.target.checked)} className="size-3.5 accent-accent" />
+              End on leave
+            </label>
+          </span>
           {apollo === "running" && (
             <Button tone="ghost" className="h-8 px-3 text-xs" disabled={end.busy} onClick={() => setConfirmEnd((v) => !v)}>
               {end.busy ? "Ending…" : "End stream"}
