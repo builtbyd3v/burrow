@@ -478,7 +478,7 @@ export function OverviewView({ data, reload }: ViewProps) {
       </Card>
 
       <Card title="Web stream" className="lg:col-span-6">
-        <WebStream />
+        <WebStream apollo={{ minidev: data?.minidevApollo ?? null, dev: data?.devApollo ?? null }} reload={reload} />
       </Card>
 
       <Card title="Services" className="lg:col-span-4">

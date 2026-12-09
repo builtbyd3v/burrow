@@ -52,7 +52,7 @@
 
 ## Stream State & End Stream
 
-- Web stream card: **Both side by side** embeds each PC's `stream.html?hostId=&appId=` (Desktop app) from the bridge. `GET /api/web-stream` logs into the bridge with `~/cloud/secrets` and returns the current host and app ids. Burrow.app (Mac) and the iPhone app open the bridge's `window.open` stream pages in their own in-app view (iPhone: full screen, landscape).
+- Web stream card: per-PC tiles (status, **Web view**, **Moonlight**) and **Both side by side**. Views embed the bridge's `stream.html?hostId=&appId=` (Desktop app) in the card, so no separate window opens. A PC that is not streaming gets a prompt first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` starts the Desktop session (Apollo admin API; starts Dev's ApolloService if needed), then the view opens. `GET /api/web-stream` returns the current bridge host and app ids. Success messages hide after 5 s.
 
 - `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. PC cards show a green Streaming label and one button: red End stream while streaming, else Start stream.
 - `dev-apollo.sh end <host>` calls `POST /api/apps/close` (Apollo restores the physical monitors), falls back to `Restart-Service ApolloService`, then runs `burrow-private.ps1 wake` to wake sleeping monitors.
@@ -62,7 +62,7 @@
 
 - Control Center PC cards have a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
 - On: writes `C:\ProgramData\Burrow\private.on` and starts task `BurrowPrivateGuard` (at logon, interactive, highest). The guard installs low-level keyboard and mouse hooks that drop physical input but pass injected input (Moonlight, Synergy), and blanks the monitors every 60 s unless a stream is active (UDP 47998-48000).
-- Off: removes the flag, unregisters the task, and kills the guard process. Off is instant; on asks for confirmation.
+- Off: removes the flag, unregisters the task, kills the guard process, and wakes the monitors. Off is instant; on asks for confirmation.
 - `status` is on only while the guard process runs. A failed on rolls back (no flag, no task). Desk escape when SSH is down: hold Ctrl+Alt+Shift and press F12.
 
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)

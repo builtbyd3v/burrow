@@ -3,7 +3,7 @@
 # the monitors every minute. Injected input passes, so Moonlight (Apollo) and Synergy keep working.
 # Windows will not disable a USB keyboard device ("Not supported"), hence hooks instead of drivers.
 #   on     : start the guard now and at every logon.
-#   off    : stop the guard. Moving the mouse wakes the monitors.
+#   off    : stop the guard and wake the monitors.
 #   status : prints on only while the guard process runs, else off.
 #   guard  : the guard itself (run by the BurrowPrivateGuard task).
 #   wake   : wake the monitors in the desktop session (after a stream ends). Skipped while private.
@@ -14,6 +14,17 @@ $ErrorActionPreference = 'Stop'
 $flag = 'C:\ProgramData\Burrow\private.on'
 $task = 'BurrowPrivateGuard'
 function Get-Guard { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'burrow-private\.ps1.*\bguard\b' } }
+# SSH runs in session 0, so wake the monitors from the desktop session with a one-shot interactive task.
+function Invoke-Wake {
+  $user = (Get-CimInstance Win32_ComputerSystem).UserName
+  if (-not $user) { return 'Nobody signed in: nothing to wake.' }
+  $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" wakenow"
+  Register-ScheduledTask -TaskName BurrowWake -Action $act -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive) -Force | Out-Null
+  Start-ScheduledTask -TaskName BurrowWake
+  Start-Sleep -Seconds 4
+  Unregister-ScheduledTask -TaskName BurrowWake -Confirm:$false
+  'Monitors woken.'
+}
 function Stop-Guard {
   Remove-Item $flag -ErrorAction SilentlyContinue
   Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
@@ -84,19 +95,12 @@ public static class BurrowGuard {
   }
   'off' {
     Stop-Guard
-    'Private off: keyboard and mouse back, move the mouse to wake the monitors.'
+    Invoke-Wake | Out-Null
+    'Private off: keyboard, mouse and monitors back.'
   }
   'wake' {
     if (Test-Path $flag) { 'Private is on: monitors stay dark.'; return }
-    # SSH runs in session 0, so wake from the desktop session with a one-shot interactive task.
-    $user = (Get-CimInstance Win32_ComputerSystem).UserName
-    if (-not $user) { 'Nobody signed in: nothing to wake.'; return }
-    $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" wakenow"
-    Register-ScheduledTask -TaskName BurrowWake -Action $act -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive) -Force | Out-Null
-    Start-ScheduledTask -TaskName BurrowWake
-    Start-Sleep -Seconds 4
-    Unregister-ScheduledTask -TaskName BurrowWake -Confirm:$false
-    'Monitors woken.'
+    Invoke-Wake
   }
   'wakenow' {
     Add-Type -TypeDefinition @'
