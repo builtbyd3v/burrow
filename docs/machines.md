@@ -6,7 +6,7 @@
 - **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM (25 GB to WSL2), RTX 4070 Ti 12 GB, 1.9 TB `D:` drive. Optionally serves an OpenAI-compatible `llama.cpp` GPU server on `:8081` in Work Mode.
 - **Wake-on-LAN works both ways**: `wake-dev` cold-boots Dev from MiniDev's Windows Ethernet NIC; `wake-minidev` wakes MiniDev from Dev Windows `:22` (plus a smart plug + BIOS `AC BACK = Always On` if both PCs are off).
 - **MiniDev boots unattended**: `sshd`, Tailscale, WSL2 Ubuntu 24.04 (`networkingMode=mirrored`), Docker + NVIDIA GPU passthrough, and background agent services start before Windows login.
-- **Dev boots zero-idle**: only `sshd`, `Tailscale`, and `Synergy Core Daemon` start. WSL2 starts when switched to Work Mode; `ApolloService` starts on demand.
+- **Dev boots into Work Mode**: `sshd`, `Tailscale`, `Synergy Core Daemon`, and WSL2 (boot trigger on `T3Code-WSL-Autostart`, no sign-in needed) start. `ApolloService` starts on demand. Switch to Performance Mode for zero idle.
 
 ---
 
@@ -51,7 +51,7 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
 
 - **Dev Windows services**:
   - `sshd` (`Automatic`), `Tailscale` (`Automatic`), `Synergy Core Daemon` (`Automatic`), `ApolloService` (`Manual`, stopped at boot; started by `dev-apollo.sh start` and stopped by `dev-apollo.sh stop` or Performance Mode).
-  - Scheduled task: `T3Code-WSL-Autostart` (S4U, Highest, **no triggers**, kept Enabled). Runs only when `t3-work-mode.ps1` calls `Start-ScheduledTask`. `t3-performance-mode.ps1` stops it, stops `ApolloService`, and runs `wsl --shutdown`.
+  - Scheduled task: `T3Code-WSL-Autostart` (S4U, Highest, **At startup** trigger since 2026-12-09, kept Enabled). Also started by `t3-work-mode.ps1` (`Start-ScheduledTask`). `t3-performance-mode.ps1` stops it, stops `ApolloService`, and runs `wsl --shutdown`.
 - **MiniDev headless ergonomics**:
   - WSL2 boot order: `T3Code-WSL-Autostart` runs `C:\ProgramData\wsl-autostart.ps1` (`scripts/windows/wsl-autostart.ps1`), which waits up to 45 s for `ApolloService` to listen on `:47989` and `:48010` before starting WSL2 so mirrored networking's 4,096-port ephemeral block cannot collide with Apollo.
   - RGB off: OpenRGB + PawnIO with a SYSTEM scheduled task (`RGB Lights Off`) running `OpenRGB.exe --noautoconnect --mode static --color 000000` 30 s after boot so RAM RGB without onboard memory stays dark after power-ups.
