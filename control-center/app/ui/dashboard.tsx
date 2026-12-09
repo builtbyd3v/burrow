@@ -26,10 +26,20 @@ export function useOverview() {
         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Load failed")),
     [],
   );
+  // Poll while visible, and refresh at once when the tab or app comes back (iOS resumes a frozen page with stale data).
   useEffect(() => {
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
-    return () => clearInterval(t);
+    const onShow = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("pageshow", onShow);
+    window.addEventListener("online", onShow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("online", onShow);
+    };
   }, [load]);
   return { data, error, reload: load };
 }

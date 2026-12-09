@@ -2,7 +2,7 @@
 
 ## TL;DR
 - **Users and actions**: MacBook, iPhone, iPad, and MCP agents operate MiniDev 24/7 over Tailscale and wake or toggle Dev only when burst compute or desktop streaming is needed.
-- **Boxes**: MacBook (controller + CLI + `Burrow.app` + native Moonlight), MiniDev (24/7 Windows + WSL2 Docker + Coolify + Cloudflare Tunnel + Control Center PWA + `burrow-mcp`; supports Streaming Mode which stops Docker, `cloudflared`, `t3code`, and Apollo while keeping Control Center, Tailscale MCP, and SSH live), Dev (zero-idle Windows: only `sshd`, Tailscale, and Synergy at boot; WSL2 Coding Mode and Apollo start on demand; RTX 4070 Ti + restic backup disk).
+- **Boxes**: MacBook (controller + CLI + `Burrow.app` + native Moonlight), MiniDev (24/7 Windows + WSL2 Docker + Coolify + Cloudflare Tunnel + Control Center PWA + `burrow-mcp`; supports Performance Mode which stops Docker, `cloudflared`, `t3code`, and Apollo while keeping Control Center, Tailscale MCP, and SSH live), Dev (zero-idle Windows: only `sshd`, Tailscale, and Synergy at boot; WSL2 Work Mode and Apollo start on demand; RTX 4070 Ti + restic backup disk).
 - **Data flow**: Public traffic enters Cloudflare Tunnel to MiniDev Traefik (`*.<domain>`), `demo.<domain>`, `n8n.<domain>`, and `mcp.<domain>`; private UI, SSH, Docker, APIs, and Moonlight streams stay strictly inside Tailscale (`100.64.0.0/10`) and home LAN.
 - **Data model and endpoints**: Stateless Next.js Control Center (`:3030` -> Tailscale `:443`) and `burrow-mcp` (`:3041` -> Tailscale `:3040` + tunnel) execute an allowlisted set of scripts in `~/cloud/scripts/` and Coolify REST calls; Postgres 17 + pgvector, Redis 7, and Silo S3 store app state.
 - **Weak spots**: Single-node MiniDev holds all 24/7 services (mitigated by manual encrypted restic backups to Dev `D:`); Dev must never receive WSL2 commands when port `:2222` is closed.
@@ -29,8 +29,8 @@ flowchart TD
         end
 
         subgraph Dev["Dev On-Demand (dev.tailnet.ts.net)"]
-            WinDev["Dev Windows: sshd :22, Synergy, Apollo :47989 (Manual, on demand), Gaming/Coding scripts"]
-            WSLDev["Dev WSL2 :2222 (Coding Mode only): Docker + RTX 4070 Ti + D:\\restic-minidev + llama.cpp :8081"]
+            WinDev["Dev Windows: sshd :22, Synergy, Apollo :47989 (Manual, on demand), Performance/Work scripts"]
+            WSLDev["Dev WSL2 :2222 (Work Mode only): Docker + RTX 4070 Ti + D:\\restic-minidev + llama.cpp :8081"]
         end
     end
 
@@ -51,8 +51,8 @@ flowchart TD
     CC -->|"Allowlisted scripts"| MiniDev
     MCP -->|"Allowlisted scripts"| MiniDev
     CC -->|"dev-win :22: WoL, mode, Apollo start/stop"| WinDev
-    MiniDev -->|"restic SFTP :2222 (Coding Mode)"| WSLDev
-    MiniDev -->|"LiteLLM -> :8081 (Coding Mode)"| WSLDev
+    MiniDev -->|"restic SFTP :2222 (Work Mode)"| WSLDev
+    MiniDev -->|"LiteLLM -> :8081 (Work Mode)"| WSLDev
 ```
 
 ---
@@ -61,12 +61,12 @@ flowchart TD
 
 - **Networking (Tailscale + Cloudflare Tunnel)**: Tailscale provides zero-config WireGuard private mesh and trusted `ts.net` TLS; Cloudflare Tunnel exposes public subdomains with zero open router ports. Runner-up: raw WireGuard + Caddy reverse proxy on a VPS.
 - **PaaS (Coolify v4 on MiniDev WSL2)**: Self-hosted Git-to-Docker deploys on custom subdomains with zero monthly fee. Runner-up: Dokku or raw Docker Compose over SSH.
-- **Control Center UI (Next.js 16 App Router + Tailwind v4 + Motion on host systemd)**: Runs directly on MiniDev with a fixed `execFile` allowlist instead of exposing the Docker socket over TCP. Runner-up: Homarr or Portainer (too generic, no Dev Gaming/Coding toggle or WoL).
+- **Control Center UI (Next.js 16 App Router + Tailwind v4 + Motion on host systemd)**: Runs directly on MiniDev with a fixed `execFile` allowlist instead of exposing the Docker socket over TCP. Runner-up: Homarr or Portainer (too generic, no Dev Performance/Work toggle or WoL).
 - **Agent Interface (Zero-dependency Node 24 TypeScript MCP server)**: Implements MCP Streamable HTTP directly on `node:http` with constant-time Bearer token comparison, origin checking, and strict argument validation. Runner-up: Express/SDK wrapper (extra dependencies for 8 small allowlisted tools).
 - **Mac Companion App (Native Swift/AppKit + `WKWebView`)**: Compiles with `swiftc` and zero external packages into a menu-bar resident app and `burrow://` protocol handler with offline/502 retry backoff. Runner-up: Electron or Tauri (heavier footprint for a single-origin wrapper).
 - **Remote Desktop (Apollo + native Moonlight fullscreen)**: Hardware-encoded NVENC streaming with SudoVDA virtual displays sized to the Mac's Retina resolution (`120 Hz`, `HEVC RExt 4:4:4`), launched by `burrow://stream/<host>` or `stream-<host>`. Runner-up: Moonlight Web in the browser (removed: letterboxed viewport, extra container), Parsec (closed source), or RDP (poor GPU latency).
 - **Object Storage (`pgsty/silo`)**: Drop-in S3 API and console replacement after official MinIO container images were archived in 2026. Runner-up: Garage (less familiar console).
-- **Backups (`restic` over SFTP to Dev `D:`)**: Deduplicated AES-256 encrypted snapshots triggered manually when Dev is in Coding Mode. Runner-up: BorgBackup.
+- **Backups (`restic` over SFTP to Dev `D:`)**: Deduplicated AES-256 encrypted snapshots triggered manually when Dev is in Work Mode. Runner-up: BorgBackup.
 
 ## Security Boundaries
 
@@ -75,5 +75,5 @@ flowchart TD
 3. **Secrets stay off git**: All runtime passwords, API tokens, and private `ntfy.sh` topic live solely in `MiniDev:~/cloud/.env` (`chmod 600`). An off-box copy of `RESTIC_PASSWORD` lives at MacBook `~/.config/home-cloud/restic-password.txt` (`chmod 600`).
 4. **Fail-closed secret handling in UI and MCP**: `burrow-mcp` loads only `BURROW_MCP_TOKEN` and non-secret host keys from `.env`, keeping database and PaaS passwords out of its process memory. Control Center's Deploy tab sends env var key names only (never values) to the browser, streams `.env` inputs over body/stdin, and refuses to render build logs if env values cannot be read for masking.
 5. **No Docker socket proxy**: `tecnativa/docker-socket-proxy` was removed because `POST=1` + `CONTAINERS=1` permitted arbitrary container creation. Control Center and `burrow-mcp` run on the host and invoke fixed scripts and `docker start|stop|restart|logs` with `execFile` (no shell).
-6. **Dev Gaming Mode guardrail**: Every script and agent probes `dev:2222` before targeting Dev WSL2. Closed `:2222` means Dev is off or in Gaming Mode; `wsl.exe` is never invoked remotely during Gaming Mode.
+6. **Dev Performance Mode guardrail**: Every script and agent probes `dev:2222` before targeting Dev WSL2. Closed `:2222` means Dev is off or in Performance Mode; `wsl.exe` is never invoked remotely during Performance Mode.
 7. **Zero-idle Dev**: `ApolloService` is `Manual` and `T3Code-WSL-Autostart` has no boot or logon triggers. Control Center and scripts start Apollo with `Start-Service` over Windows SSH `:22` (elevated session, no UAC) and probe state with TCP only (`:22`, `:47989`), so the 15 s dashboard poll never spawns a process on Dev.

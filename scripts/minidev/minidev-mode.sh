@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Switch MiniDev between Coding Mode (Docker, Coolify, cloudflared, t3code, Apollo)
-# and Streaming Mode (stops those services and flushes Linux page cache; keeps Control Center, burrow-mcp, and SSH live).
+# Switch MiniDev between Work Mode (Docker, Coolify, cloudflared, t3code, Apollo)
+# and Performance Mode (stops those services and flushes Linux page cache; keeps Control Center, burrow-mcp, and SSH live).
 set -euo pipefail
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
 
-usage() { echo "Usage: minidev-mode.sh <coding|streaming|status> [--dry-run]"; }
+usage() { echo "Usage: minidev-mode.sh <work|performance|status> [--dry-run]"; }
 
 MODE='' DRY=0
 for a in "$@"; do
   case "$a" in
-    coding|streaming|status) [ -z "$MODE" ] || { usage >&2; exit 1; }; MODE="$a" ;;
+    work|performance|status) [ -z "$MODE" ] || { usage >&2; exit 1; }; MODE="$a" ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 1 ;;
@@ -28,7 +28,7 @@ if [ "$MODE" = status ]; then
   cf=$(is_sys cloudflared-minidev.service)
   t3=$(is_usr t3code.service)
   ap=$(apollo_up)
-  if [ "$d" = true ]; then state=coding; else state=streaming; fi
+  if [ "$d" = true ]; then state=work; else state=performance; fi
   printf '{"state":"%s","docker":%s,"cloudflared":%s,"t3code":%s,"apollo":%s,"checkedAt":"%s"}\n' \
     "$state" "$d" "$cf" "$t3" "$ap" "$(date -u +%FT%TZ)"
   exit 0
@@ -62,7 +62,7 @@ apollo_ctl() {
 if [ "$DRY" = 1 ]; then
   bridge=missing
   if ssh -o BatchMode=yes -o ConnectTimeout=2 minidev-win "echo ok" >/dev/null 2>&1; then bridge=ok; fi
-  if [ "$MODE" = streaming ]; then
+  if [ "$MODE" = performance ]; then
     echo "[dry-run] would stop: docker.socket, docker.service, cloudflared-minidev.service, ApolloService (minidev-win bridge: $bridge), t3code.service"
     echo "[dry-run] would flush Linux page cache (/proc/sys/vm/drop_caches)"
     echo "[dry-run] stays running: home-control-center.service, burrow-mcp.service, ssh.socket"
@@ -72,10 +72,10 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-MARKER=/tmp/burrow-streaming-mode
+MARKER=/tmp/burrow-performance-mode
 
-if [ "$MODE" = streaming ]; then
-  echo "Switching MiniDev to Streaming Mode..."
+if [ "$MODE" = performance ]; then
+  echo "Switching MiniDev to Performance Mode..."
   touch "$MARKER"
   sudo -n systemctl stop docker.socket docker.service
   sudo -n systemctl stop cloudflared-minidev.service
@@ -84,13 +84,13 @@ if [ "$MODE" = streaming ]; then
   echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
   # Stop t3code last so running this script from a T3 session still finishes stopping Docker/Apollo and flushing cache.
   systemctl --user stop t3code.service || true
-  echo "MiniDev is in Streaming Mode (Control Center, burrow-mcp, and SSH remain active)."
+  echo "MiniDev is in Performance Mode (Control Center, burrow-mcp, and SSH remain active)."
 else
-  echo "Switching MiniDev to Coding Mode..."
+  echo "Switching MiniDev to Work Mode..."
   rm -f "$MARKER"
   sudo -n systemctl start docker.socket docker.service
   sudo -n systemctl start cloudflared-minidev.service
   systemctl --user start t3code.service || true
   apollo_ctl Start "" true
-  echo "MiniDev is in Coding Mode."
+  echo "MiniDev is in Work Mode."
 fi

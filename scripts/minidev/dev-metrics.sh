@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dev host metrics over Windows SSH (:22, safe in Gaming Mode; never starts WSL2).
+# Dev host metrics over Windows SSH (:22, safe in Performance Mode; never starts WSL2).
 set -euo pipefail
 
 PS=$(cat <<'EOF'

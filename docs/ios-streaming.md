@@ -28,7 +28,7 @@
 Dev keeps `ApolloService` on `Manual`, so Apollo is off until you start it.
 
 1. Open the Control Center PWA, **Overview** tab, **Dev 4070 Ti** card.
-2. If Dev shows `offline`, tap **Wake Dev**. Wait about 90 s until the card shows `gaming` or `coding`. Apollo runs on Windows, so either mode works.
+2. If Dev shows `offline`, tap **Wake Dev**. Wait about 90 s until the card shows `performance` or `work`. Apollo runs on Windows, so either mode works.
 3. Tap **Start Apollo**. Wait until the pill shows `Apollo running`.
 4. In Moonlight, tap **+** and enter `dev.tailnet.ts.net`. Tap the tile to get a PIN.
 5. Enter the PIN at `https://dev.tailnet.ts.net:47990` (PIN page). Fix the client permissions as in step 2.4.
@@ -37,7 +37,8 @@ Dev keeps `ApolloService` on `Manual`, so Apollo is off until you start it.
 
 - **MiniDev**: open Moonlight, tap MiniDev, then **Desktop**.
 - **Dev**: in the PWA, Wake Dev if needed, then Start Apollo, then open Moonlight -> Dev -> **Desktop**.
-- **When you finish with Dev**: tap **Stop Apollo** on the Dev card. Ending the stream alone does not stop Apollo. Gaming Mode also stops it.
+- **Pause vs end**: leaving Moonlight (on the Mac, Ctrl+Opt+Shift+Q) keeps the session running on the PC, so you resume fast. To end it for good, tap **End stream** on that PC's card (Apollo restarts in about 7 s). On the Mac, tick **End on leave** before **Start stream** to end the session automatically when you leave.
+- **When you finish with Dev**: tap **Stop Apollo** on the Dev card so Dev idles at zero. Performance Mode also stops it.
 - **Agent alternative**: an MCP client with the token can call `wake_dev`, then `dev_apollo` with `{"action":"start"}` (see [docs/services.md](services.md)).
 - **Input**: Moonlight's settings have a touch mode option (direct touch or trackpad-style mouse). A Bluetooth keyboard and mouse also work.
 

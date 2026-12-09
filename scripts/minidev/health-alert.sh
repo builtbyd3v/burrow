@@ -19,7 +19,7 @@ alert() { # stamp, title, message
 
 disk=$(df -P /mnt/c | awk 'NR==2 {gsub("%",""); print $5}')
 root=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
-if [ -f /tmp/burrow-streaming-mode ]; then mode=streaming; else mode=coding; fi
+if [ -f /tmp/burrow-performance-mode ]; then mode=performance; else mode=work; fi
 if systemctl is-active --quiet cloudflared-minidev; then tunnel=active; else tunnel=inactive; fi
 
 case "${1:-}" in
@@ -36,7 +36,7 @@ case "${1:-}" in
 esac
 
 [ "$disk" -ge "$THRESH" ] && alert disk "MiniDev disk ${disk}%" "Windows SSD /mnt/c is at ${disk}% (WSL2 / at ${root}%)."
-if [ "$mode" = coding ]; then
+if [ "$mode" = work ]; then
   [ "$tunnel" = active ] || alert tunnel "MiniDev tunnel down" "cloudflared-minidev is $tunnel: *.${DOMAIN} is offline."
 fi
 if [ -n "${HEALTHCHECKS_PING_URL:-}" ]; then curl -fsS -m 5 -o /dev/null "$HEALTHCHECKS_PING_URL" || echo "healthchecks ping failed" >&2; fi

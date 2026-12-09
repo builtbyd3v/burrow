@@ -52,7 +52,7 @@ export const GET = withAuth(async () => {
   ]);
   const minidevMode = miniModeRes.ok ? (parseJson(miniModeRes.output) as MiniDevStatus | null) : null;
   const devStatus = dev.ok ? (parseJson(dev.output) as DevStatus | null) : null;
-  const streaming = minidevMode?.state === "streaming";
+  const performance = minidevMode?.state === "performance";
   const devHostP = devStatus && devStatus.state !== "offline" ? run(`${SCRIPTS}/dev-metrics.sh`, [], 8_000) : Promise.resolve(null);
 
   const [host, devHost, devApollo, minidevApollo, backup, dockerPart] = await Promise.all([
@@ -61,7 +61,7 @@ export const GET = withAuth(async () => {
     devApolloP,
     minidevApolloP,
     backupP,
-    streaming
+    performance
       ? Promise.resolve(null)
       : Promise.all([containers(), coolify("/version"), coolify("/applications"), coolify("/servers"), coolify("/projects")]),
   ]);

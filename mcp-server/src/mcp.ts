@@ -8,7 +8,7 @@ import { InputError, TOOLS, type Deps } from "./tools.ts";
 export const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 1_000_000;
 const INSTRUCTIONS =
-  "Burrow home cloud: MiniDev (24/7) and Dev (on demand). Call burrow_status first. Dev :2222 closed means Gaming Mode or off: never assume WSL2 on Dev is up.";
+  "Burrow home cloud: MiniDev (24/7) and Dev (on demand). Call burrow_status first. Dev :2222 closed means Performance Mode or off: never assume WSL2 on Dev is up.";
 
 type Msg = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
 type Opts = { token: string; deps: Deps; origins?: string[] };

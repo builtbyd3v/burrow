@@ -14,9 +14,9 @@ const deps: Deps = {
   async exec(file, args) {
     calls.push({ file, args });
     if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-n8n\trunning\tUp 2 hours" };
-    if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"coding","win22":true,"wsl2222":true}' };
+    if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"work","win22":true,"wsl2222":true}' };
     if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
-      return { ok: true, exitCode: 0, output: '{"state":"coding","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
+      return { ok: true, exitCode: 0, output: '{"state":"work","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
     }
     if (file.endsWith("host-metrics.sh")) return { ok: true, exitCode: 0, output: '{"uptimeSec":42}' };
     if (file.endsWith("dev-apollo.sh")) return { ok: true, exitCode: 0, output: args[1] === "minidev" ? "running" : "stopped" };
@@ -100,7 +100,7 @@ test("ping, unknown method, unknown tool", async () => {
 
 test("tools/list exposes exactly the allowlisted tools, no LLM inference tools", async () => {
   const names = (await rpc<{ tools: { name: string }[] }>("tools/list")).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "deploy_repo", "containers", "backup"]);
+  assert.deepEqual(names, ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "end_stream", "deploy_repo", "containers", "backup"]);
   assert.ok(!JSON.stringify((await rpc("tools/list")).result).toLowerCase().includes("inference"));
 });
 
@@ -108,19 +108,19 @@ test("burrow_status aggregates MiniDev, Dev and containers", async () => {
   const r = await tool("burrow_status", {});
   assert.equal(r.isError, false);
   const s = JSON.parse(r.content[0]!.text);
-  assert.equal(s.dev.state, "coding");
+  assert.equal(s.dev.state, "work");
   assert.equal(s.dev.apollo, "stopped");
   assert.equal(s.minidev.apollo, "running");
-  assert.equal(s.minidev.mode.state, "coding");
+  assert.equal(s.minidev.mode.state, "work");
   assert.equal(s.containers[0].name, "home-n8n");
 });
 
-test("burrow_status skips docker ps when MiniDev is in streaming mode", async () => {
+test("burrow_status skips docker ps when MiniDev is in performance mode", async () => {
   const saved = deps.exec;
   deps.exec = async (file, args) => {
     if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
       calls.push({ file, args });
-      return { ok: true, exitCode: 0, output: '{"state":"streaming","docker":false,"cloudflared":false,"t3code":false,"apollo":false}' };
+      return { ok: true, exitCode: 0, output: '{"state":"performance","docker":false,"cloudflared":false,"t3code":false,"apollo":false}' };
     }
     return saved(file, args, 10_000);
   };
@@ -128,7 +128,7 @@ test("burrow_status skips docker ps when MiniDev is in streaming mode", async ()
   deps.exec = saved;
   assert.equal(r.isError, false);
   const s = JSON.parse(r.content[0]!.text);
-  assert.equal(s.minidev.mode.state, "streaming");
+  assert.equal(s.minidev.mode.state, "performance");
   assert.deepEqual(s.containers, []);
   assert.ok(!calls.some((c) => c.file === "docker"));
 });
@@ -136,10 +136,11 @@ test("burrow_status skips docker ps when MiniDev is in streaming mode", async ()
 test("input validation rejects bad enums and injection attempts without running anything", async () => {
   const bad: [string, unknown][] = [
     ["dev_mode", { mode: "party" }],
-    ["dev_mode", { mode: "gaming; reboot" }],
+    ["dev_mode", { mode: "performance; reboot" }],
     ["minidev_mode", { mode: "party" }],
-    ["minidev_mode", { mode: "streaming; reboot" }],
+    ["minidev_mode", { mode: "performance; reboot" }],
     ["dev_apollo", { action: "restart" }],
+    ["end_stream", { host: "dev; reboot" }],
     ["deploy_repo", { action: "deploy", repo: "someone-else/app", subdomain: "x" }],
     ["deploy_repo", { action: "deploy", repo: "app;rm -rf /", subdomain: "x" }],
     ["deploy_repo", { action: "deploy", repo: "..", subdomain: "x" }],
@@ -164,17 +165,19 @@ test("input validation rejects bad enums and injection attempts without running 
 
 test("valid calls run the right script with exact args", async () => {
   await tool("dev_apollo", { action: "status" });
-  await tool("dev_mode", { mode: "coding" });
-  await tool("minidev_mode", { mode: "streaming" });
+  await tool("dev_mode", { mode: "work" });
+  await tool("minidev_mode", { mode: "performance" });
   await tool("wake_dev", {});
+  await tool("end_stream", { host: "minidev" });
   await tool("deploy_repo", { action: "list" });
   await tool("deploy_repo", { action: "deploy", repo: `${OWNER}/my-app`, subdomain: "my-app", branch: "dev", port: 8080 });
   await tool("containers", { action: "restart", name: RESTARTABLE[0] });
   assert.deepEqual(calls, [
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["status"] },
-    { file: `${SCRIPTS}/dev-mode.sh`, args: ["coding"] },
-    { file: `${SCRIPTS}/minidev-mode.sh`, args: ["streaming"] },
+    { file: `${SCRIPTS}/dev-mode.sh`, args: ["work"] },
+    { file: `${SCRIPTS}/minidev-mode.sh`, args: ["performance"] },
     { file: `${SCRIPTS}/wake-dev.sh`, args: [] },
+    { file: `${SCRIPTS}/dev-apollo.sh`, args: ["end", "minidev"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: ["--list"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: [`${OWNER}/my-app`, "my-app", "--branch", "dev", "--port", "8080"] },
     { file: "docker", args: ["restart", "home-n8n"] },
@@ -191,7 +194,7 @@ test("backup run refuses when Dev :2222 is closed and starts its own unit when o
   port2222 = false;
   const closed = await tool("backup", { action: "run" });
   assert.equal(closed.isError, true);
-  assert.match(closed.content[0]!.text, /Gaming Mode/);
+  assert.match(closed.content[0]!.text, /Performance Mode/);
   assert.deepEqual(calls, []);
   port2222 = true;
   assert.equal((await tool("backup", { action: "run" })).isError, false);
