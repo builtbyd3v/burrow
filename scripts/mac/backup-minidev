@@ -1,3 +1,3 @@
 #!/bin/sh
-# Manual MiniDev -> Dev D: restic backup (Dev must be in Coding Mode). --dry-run to check only.
+# Manual MiniDev -> Dev D: restic backup (Dev must be in Work Mode). --dry-run to check only.
 exec ssh minidev-docker '~/cloud/scripts/backup-minidev.sh' "$@"

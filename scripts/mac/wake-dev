@@ -44,9 +44,9 @@ while (( SECONDS < 90 )); do
   if ssh -o BatchMode=yes -o ConnectTimeout=2 mainpc-ts "echo ok" >/dev/null 2>&1; then
     echo "Dev is up (Windows SSH reachable)."
     if nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
-      echo "WSL2 :2222 is up: Coding Mode, 'docker --context dev' works."
+      echo "WSL2 :2222 is up: Work Mode, 'docker --context dev' works."
     else
-      echo "WSL2 :2222 is closed: Gaming Mode or WSL2 not started yet. Leave it alone."
+      echo "WSL2 :2222 is closed: Performance Mode or WSL2 not started yet. Leave it alone."
     fi
     exit 0
   fi

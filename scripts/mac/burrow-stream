@@ -23,7 +23,7 @@ Opens Moonlight fullscreen on the "Desktop" app, at the native pixel size and re
 active Mac display (Apollo's SudoVDA then creates a matching virtual display: no black bars).
   dev       wakes Dev if needed (wake-dev), starts ApolloService on demand, then streams.
             Apollo keeps running after Moonlight exits: stop it with 'burrow-stream stop-dev',
-            the Control Center, or Gaming Mode.
+            the Control Center, or Performance Mode.
   minidev   starts ApolloService on MiniDev if :47989 is closed, then streams.
   stop-dev  stops ApolloService on Dev.
   --end-on-leave  quitting the stream (Ctrl+Opt+Shift+Q) also ends the session on the PC. Default: the

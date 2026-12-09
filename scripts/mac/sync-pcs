@@ -50,7 +50,7 @@ dev_coding_mode() {
 ONLINE=()
 for t in "${TARGETS[@]}"; do
   if [ "$t" = "dev" ] && ! dev_coding_mode; then
-    echo "skip dev: offline or Gaming Mode (:2222 closed)"
+    echo "skip dev: offline or Performance Mode (:2222 closed)"
     continue
   fi
   if online "$(pick_host "$t")"; then ONLINE+=("$t"); else echo "skip $t: offline"; fi

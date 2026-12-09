@@ -10,7 +10,7 @@ usage() {
 Usage: wake-minidev [--dry-run] [--no-wait]
 
 Wakes MiniDev with a Wake-on-LAN magic packet sent from Dev's
-Windows SSH on :22 (mainpc on LAN, else mainpc-ts). Works in Gaming Mode; never touches WSL2.
+Windows SSH on :22 (mainpc on LAN, else mainpc-ts). Works in Performance Mode; never touches WSL2.
 Then waits up to 60s for minidev-docker.
 
   --dry-run   Print what would run, send nothing

@@ -15,7 +15,7 @@ pull  Commit uncommitted work on the target's wip/<branch>, fetch it, and check 
       as wip/<branch>. Never moves main or your current branch.
 
 Targets: minidev -> minidev-docker:~/code/<repo>
-         dev     -> dev-docker:~/code/<repo> (needs Dev :2222 = Coding Mode, else exit 2)
+         dev     -> dev-docker:~/code/<repo> (needs Dev :2222 = Work Mode, else exit 2)
 Gitignored files (.env*, node_modules) do not travel.
 
   --dry-run  Show what would happen, change nothing
@@ -49,7 +49,7 @@ WIP=wip/${BR#wip/}
 MARK=refs/swap-work/$TARGET/$WIP # last wip commit synced with this target
 
 if [ "$TARGET" = dev ] && ! nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
-  echo "Dev :2222 closed (off or Gaming Mode). Not syncing." >&2; exit 2
+  echo "Dev :2222 closed (off or Performance Mode). Not syncing." >&2; exit 2
 fi
 r() { ssh -o BatchMode=yes "$HOST" "$@"; }
 tip() { git ls-remote "$URL" "refs/heads/$WIP" 2>/dev/null | cut -f1 || true; }
