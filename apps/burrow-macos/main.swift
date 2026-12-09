@@ -219,11 +219,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         completionHandler(a.runModal() == .alertFirstButtonReturn)
     }
 
+    private func burrowMenuIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let s: CGFloat = 15.5 / 469.4
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: rect.midX + (x - 256.0) * s, y: rect.midY + (261.0 - y) * s)
+            }
+            let p = CGMutablePath()
+            p.move(to: pt(70, 100.4))
+            p.addLine(to: pt(348.4, 28.1))
+            p.addCurve(to: pt(416, 80.3), control1: pt(382.6, 19.2), control2: pt(416, 45))
+            p.addLine(to: pt(416, 161.3))
+            p.addCurve(to: pt(396.7, 202.7), control1: pt(416, 177.3), control2: pt(408.9, 192.4))
+            p.addLine(to: pt(389.3, 208.9))
+            p.addCurve(to: pt(392.8, 219.2), control1: pt(385.3, 212.3), control2: pt(387.5, 218.9))
+            p.addCurve(to: pt(448, 277.5), control1: pt(423.7, 220.8), control2: pt(448, 246.5))
+            p.addLine(to: pt(448, 351.8))
+            p.addCurve(to: pt(403.1, 409.8), control1: pt(448, 379.1), control2: pt(429.5, 403))
+            p.addLine(to: pt(74, 495.4))
+            p.addCurve(to: pt(64, 487.7), control1: pt(68.9, 496.7), control2: pt(64, 492.9))
+            p.addLine(to: pt(64, 108.2))
+            p.addCurve(to: pt(70, 100.4), control1: pt(64, 104.5), control2: pt(66.5, 101.4))
+            p.closeSubpath()
+
+            p.move(to: pt(163, 160.3))
+            p.addLine(to: pt(295, 125.9))
+            p.addCurve(to: pt(320, 145.3), control1: pt(307.6, 122.7), control2: pt(320, 132.2))
+            p.addLine(to: pt(320, 170))
+            p.addCurve(to: pt(305, 189.3), control1: pt(320, 179.1), control2: pt(313.8, 187))
+            p.addLine(to: pt(165, 225.7))
+            p.addCurve(to: pt(160, 221.9), control1: pt(162.5, 226.4), control2: pt(160, 224.5))
+            p.addLine(to: pt(160, 164.1))
+            p.addCurve(to: pt(163, 160.3), control1: pt(160, 162.3), control2: pt(161.2, 160.7))
+            p.closeSubpath()
+
+            p.move(to: pt(163, 322.3))
+            p.addLine(to: pt(327, 279.6))
+            p.addCurve(to: pt(352, 299), control1: pt(339.6, 276.3), control2: pt(352, 285.9))
+            p.addLine(to: pt(352, 323.7))
+            p.addCurve(to: pt(337, 343), control1: pt(352, 332.8), control2: pt(345.8, 340.7))
+            p.addLine(to: pt(165, 387.7))
+            p.addCurve(to: pt(160, 383.9), control1: pt(162.5, 388.4), control2: pt(160, 386.5))
+            p.addLine(to: pt(160, 326.1))
+            p.addCurve(to: pt(163, 322.3), control1: pt(160, 324.3), control2: pt(161.2, 322.7))
+            p.closeSubpath()
+
+            ctx.addPath(p)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillPath(using: .evenOdd)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Burrow"
+        return image
+    }
+
     func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let icon = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "Burrow")
-        icon?.isTemplate = true
-        statusItem.button?.image = icon
+        statusItem.button?.image = burrowMenuIcon()
         let m = NSMenu()
         func add(_ title: String, _ sel: Selector, _ key: String = "") {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: key); i.target = self; m.addItem(i)

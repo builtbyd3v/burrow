@@ -19,7 +19,13 @@ export const metadata: Metadata = {
   title: "Burrow",
   description: "Control Center for Dev and MiniDev",
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/favicon.ico", apple: "/apple-touch-icon.png" },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "32x32" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: { capable: true, title: "Burrow", statusBarStyle: "black-translucent" },
 };
 
