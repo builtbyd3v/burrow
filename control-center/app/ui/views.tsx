@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
 import { CORE_CONTAINERS, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
 import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, ModeConfirm, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
@@ -190,32 +190,76 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
   );
 }
 
-// Smart-plug power cycle: hard reboot when MiniDev is frozen. Streaming controls live in the Streams card.
-function PowerCycle() {
-  const [confirm, setConfirm] = useState(false);
+type PowerFooterProps = { host: "minidev" | "dev"; plugConfigured?: boolean; reload: () => void };
+
+function shutdownConfirmText(host: PowerFooterProps["host"], plugConfigured: boolean): string {
+  if (host === "dev") return "Shut down Dev in 5 s? Open apps close without saving. Wake it again with Wake Dev.";
+  return plugConfigured
+    ? "Shut down MiniDev in 5 s? Open apps close without saving. Control Center goes offline until you cycle the smart plug or wake it."
+    : "Shut down MiniDev in 5 s? Open apps close without saving. Control Center goes offline until you turn it back on.";
+}
+
+// Clean shutdown, plus a smart-plug hard reboot for when MiniDev is frozen.
+function PowerFooter({ host, plugConfigured = false, reload }: PowerFooterProps) {
+  const [confirm, setConfirm] = useState<"cycle" | "shutdown" | null>(null);
+  const [sent, setSent] = useState(false);
   const plug = useRun();
+  const shutdown = useRun();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const busy = plug.busy || shutdown.busy;
 
   async function cycle() {
     await plug.go("/api/minidev/plug", { action: "cycle" });
-    setConfirm(false);
+    setConfirm((v) => (v === "cycle" ? null : v));
+  }
+
+  async function shutDown() {
+    const result = await shutdown.go("/api/shutdown", { host });
+    setConfirm((v) => (v === "shutdown" ? null : v));
+    if (result.ok) {
+      setSent(true);
+      if (host === "dev") {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(reload, 15_000);
+      }
+    }
   }
 
   return (
     <div className="mt-5 border-t border-line pt-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted">Frozen? Hard reboot through the smart plug.</span>
-        <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => setConfirm((v) => !v)}>
-          {plug.busy ? "Cycling…" : "Power-Cycle"}
-        </Button>
+        <span className="text-xs text-muted">Power</span>
+        <div className="flex items-center gap-2">
+          {host === "minidev" && plugConfigured && (
+            <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={busy || sent} onClick={() => setConfirm((v) => (v === "cycle" ? null : "cycle"))}>
+              {plug.busy ? "Cycling…" : "Power-Cycle"}
+            </Button>
+          )}
+          <Button tone="danger" className="h-8 px-3 text-xs" disabled={busy || sent} onClick={() => setConfirm((v) => (v === "shutdown" ? null : "shutdown"))}>
+            {shutdown.busy || sent ? "Shutting down…" : "Shut down"}
+          </Button>
+        </div>
       </div>
       <ModeConfirm
-        text={confirm ? "Cut MiniDev power for 10 s and reboot via smart plug?" : null}
+        text={confirm === "cycle" ? "Cut MiniDev power for 10 s and reboot via smart plug?" : null}
         busy={plug.busy}
         confirmLabel="Cycle"
         busyLabel="Cycling…"
         onConfirm={cycle}
-        onCancel={() => setConfirm(false)}
+        onCancel={() => setConfirm(null)}
       />
+      <ModeConfirm
+        danger
+        text={confirm === "shutdown" ? shutdownConfirmText(host, plugConfigured) : null}
+        busy={shutdown.busy}
+        confirmLabel="Shut down"
+        busyLabel="Shutting down…"
+        onConfirm={shutDown}
+        onCancel={() => setConfirm(null)}
+      />
+      <StatusFeedback result={shutdown.result} okText={host === "minidev" ? "Shutting down MiniDev in 5 s" : "Shutting down Dev in 5 s"} />
       <StatusFeedback result={plug.result} okText="Smart plug cycle sent" />
     </div>
   );
@@ -247,11 +291,9 @@ export function OverviewView({ data, reload }: ViewProps) {
         ) : (
           <p className="mt-4 text-sm text-muted">{data ? "Host metrics unavailable." : "Loading metrics…"}</p>
         )}
-        {data?.minidevPlugConfigured ? (
-          <div className="mt-auto">
-            <PowerCycle />
-          </div>
-        ) : null}
+        <div className="mt-auto">
+          <PowerFooter host="minidev" plugConfigured={data?.minidevPlugConfigured ?? false} reload={reload} />
+        </div>
       </Card>
 
       <Card title="Dev" className="flex flex-col lg:col-span-3">
@@ -266,6 +308,11 @@ export function OverviewView({ data, reload }: ViewProps) {
               sub={dh.gpu ? `${(dh.gpu.vram_used_mib / 1024).toFixed(1)} / ${(dh.gpu.vram_total_mib / 1024).toFixed(0)} GB` : undefined}
               percent={dh.gpu ? pct(dh.gpu.vram_used_mib, dh.gpu.vram_total_mib) : 0}
             />
+          </div>
+        ) : null}
+        {dev && dev !== "offline" ? (
+          <div className="mt-auto">
+            <PowerFooter host="dev" reload={reload} />
           </div>
         ) : null}
       </Card>
