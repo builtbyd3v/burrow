@@ -94,6 +94,13 @@
   ```
 - **Deploy & tests**: `mcp-server/deploy.sh` runs all 15 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
 
+## iPhone & iPad Control MCP (MacBook Pro)
+
+- **Host**: `iphone-control` on the MacBook Pro (`brew install derrors/tap/iphone-control`), viewer listening on `127.0.0.1:8201` (`IPHONE_CONTROL_VIEWER_PORT=8201`, TLS on, `IPHONE_CONTROL_VIEWER_LAN=1`). Tailscale Serve exposes `:8200 -> https+insecure://127.0.0.1:8201` at `https://macbook-pro.tailnet.ts.net:8200/mcp` with a live 60 fps viewer (Tailscale-only).
+- **Security**: Bearer token seeded mode 600 at `~/.config/burrow/iphone-token`. It is never in the repo or in `sync-pcs`.
+- **Clients**: `~/.claude/hooks/iphone-mcp-setup.sh` (synced by `sync-pcs`) registers it for Claude Code, Codex, and Antigravity (including T3 Code Antigravity provider dirs).
+- **Devices**: Native iOS/iPadOS 27+ control over Wi-Fi, after a one-time USB `iphone-control wifi on` per device. `IPHONE_CONTROL_DEV_TOOLS` and auto-unlock are off by default.
+
 ## Systemd Units & Timers (MiniDev)
 
 - `cloudflared-minidev.service`: 24/7 Cloudflare Tunnel (`/etc/cloudflared/config.yml`).

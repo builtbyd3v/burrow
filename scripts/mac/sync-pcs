@@ -4,7 +4,8 @@
 # skills), the proof-gate and context-check hooks and shadcn MCP (for Claude
 # Code and Antigravity). Also syncs Claude settings (model, advisor, attribution),
 # the context7 MCP, the Burrow MCP (token read on each PC from
-# ~/.config/burrow/mcp-token, never staged), Codex model + AGENTS.md, and brings claude/codex/agy/opencode
+# ~/.config/burrow/mcp-token, never staged), the iphone-control MCP (via
+# iphone-mcp-setup.sh), Codex model + AGENTS.md, and brings claude/codex/agy/opencode
 # up to the Mac's version (never down).
 # Usage: sync-pcs [dev] [minidev]   (default: both)
 # Auto mode (launchd, com.burrow.sync-pcs): PCs that are off are skipped, and a PC
@@ -86,6 +87,7 @@ for d in "$CLAUDE_DIR/Skills"/*/; do
   cp -R "$d" "$STAGE/Skills/$name"
 done
 cp "$HOME/.claude/hooks/proof-gate.py" "$HOME/.claude/hooks/context-check.py" "$HOME/.claude/hooks/agy-setup.sh" "$HOME/.claude/hooks/burrow-mcp-setup.sh" "$STAGE/hooks/"
+[ -f "$HOME/.claude/hooks/iphone-mcp-setup.sh" ] && cp "$HOME/.claude/hooks/iphone-mcp-setup.sh" "$STAGE/hooks/"
 echo "Staged $(ls "$STAGE/Skills" | wc -l | tr -d ' ') skills, docs, hooks."
 
 # 3. Apply on each PC.
@@ -158,6 +160,7 @@ PY
 
 # Burrow MCP for Claude Code, Codex, and Antigravity (after agy-setup; no-op without the token file).
 bash "$HOME/.claude/hooks/burrow-mcp-setup.sh" || true
+[ -x "$HOME/.claude/hooks/iphone-mcp-setup.sh" ] && bash "$HOME/.claude/hooks/iphone-mcp-setup.sh" || true
 
 # CLIs: update to the Mac version when this PC is older (never downgrade).
 while read -r c v; do
@@ -174,7 +177,7 @@ done < "$DEST/extra/versions"
 
 ver() { "$1" --version 2>/dev/null </dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true; }
 echo "EXTRA model=$(jq -r .model "$S") advisor=$(jq -r .advisorModel "$S") commit_attr=\"$(jq -r .attribution.commit "$S")\" context7=$(claude mcp get context7 2>/dev/null | grep -c Connected) codex_model=$(grep -c "^model = " "$HOME/.codex/config.toml") claude=$(ver claude) codex=$(ver codex) agy=$(ver agy) opencode=$(ver opencode)"
-echo "SYNC_OK host=$(hostname) claude_md=$(sha256sum "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l) gemini_skills=$(ls "$HOME/.gemini/config/skills" 2>/dev/null | wc -l) hooks=$(jq "[.hooks.Stop[]?.hooks[]?.command, .hooks.SessionStart[]?.hooks[]?.command] | map(select(test(\"proof-gate|context-check\"))) | length" "$S") shadcn=$(claude mcp get shadcn 2>/dev/null | grep -cE "Connected|Not checked") burrow=$(claude mcp get burrow 2>/dev/null | grep -c Connected) mwg=$(claude plugin list 2>/dev/null | grep -c modern-web-guidance@) agy_dirs=$(for c in "$HOME/.gemini/config" "$HOME"/.t3/userdata/providers/antigravity/*/config; do [ -f "$c/hooks.json" ] && jq -e ".\"dev-proof\"" "$c/hooks.json" >/dev/null && jq -e ".mcpServers.shadcn" "$c/mcp_config.json" >/dev/null && echo x; done | wc -l)"'
+echo "SYNC_OK host=$(hostname) claude_md=$(sha256sum "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l) gemini_skills=$(ls "$HOME/.gemini/config/skills" 2>/dev/null | wc -l) hooks=$(jq "[.hooks.Stop[]?.hooks[]?.command, .hooks.SessionStart[]?.hooks[]?.command] | map(select(test(\"proof-gate|context-check\"))) | length" "$S") shadcn=$(claude mcp get shadcn 2>/dev/null | grep -cE "Connected|Not checked") burrow=$(claude mcp get burrow 2>/dev/null | grep -c Connected) mwg=$(claude plugin list 2>/dev/null | grep -c modern-web-guidance@) agy_dirs=$(for c in "$HOME/.gemini/config" "$HOME"/.t3/userdata/providers/antigravity/*/config; do [ -f "$c/hooks.json" ] && jq -e ".\"dev-proof\"" "$c/hooks.json" >/dev/null && jq -e ".mcpServers.shadcn" "$c/mcp_config.json" >/dev/null && echo x; done | wc -l) iphone=$(claude mcp get iphone-control 2>/dev/null | grep -c Connected)"'
 
 (cd "$STAGE" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256) > "$CACHE/last.list"
 HASH="$(shasum -a 256 < "$CACHE/last.list" | cut -c1-16)"
