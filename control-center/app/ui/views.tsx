@@ -89,6 +89,31 @@ const DEV_CONFIRM: Record<Exclude<DevState, "offline">, string> = {
   work: "End Performance Mode and start WSL2?",
 };
 
+type SignInCheckboxProps = { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void };
+
+// One-shot: applies to the next wake or reboot only.
+function SignInCheckbox({ label, checked, disabled, onChange }: SignInCheckboxProps) {
+  return (
+    <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-muted transition-colors duration-150 hover:text-fg">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-accent" />
+      {label}
+    </label>
+  );
+}
+
+// `sent` is the value that went with the last request, for the success message.
+function useBootSignIn() {
+  const [checked, setChecked] = useState(false);
+  const [sent, setSent] = useState(false);
+  const reset = () => setChecked(false);
+  const consume = () => {
+    setSent(checked);
+    reset();
+    return checked;
+  };
+  return { checked, setChecked, sent, consume, reset };
+}
+
 type DevControlProps = { state: DevState | null; reload: () => void };
 
 // Offline shows a clean Wake Dev action instead of disabled mode tabs.
@@ -97,6 +122,7 @@ export function DevControl({ state, reload }: DevControlProps) {
   const [lastTarget, setLastTarget] = useState<Exclude<DevState, "offline"> | "wake" | null>(null);
   const mode = useRun();
   const wake = useRun();
+  const boot = useBootSignIn();
   const offline = state === "offline";
 
   async function confirm() {
@@ -110,14 +136,16 @@ export function DevControl({ state, reload }: DevControlProps) {
 
   async function sendWake() {
     setLastTarget("wake");
-    await wake.go("/api/dev/mode", { action: "wake" });
+    await wake.go("/api/dev/mode", { action: "wake", signIn: boot.consume() });
     reload();
   }
 
   const activeResult = lastTarget === "wake" ? wake.result : (mode.result ?? wake.result);
   const okText =
     lastTarget === "wake"
-      ? "Wake packet sent"
+      ? boot.sent
+        ? "Wake packet sent (will sign in after boot)"
+        : "Wake packet sent"
       : lastTarget
         ? `Switched to ${lastTarget === "work" ? "Work" : "Performance"}`
         : undefined;
@@ -125,9 +153,12 @@ export function DevControl({ state, reload }: DevControlProps) {
   return (
     <div>
       {offline ? (
-        <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
-          {wake.busy ? "Waking Dev…" : "Wake Dev"}
-        </Button>
+        <>
+          <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
+            {wake.busy ? "Waking Dev…" : "Wake Dev"}
+          </Button>
+          <SignInCheckbox label="Sign in after boot" checked={boot.checked} disabled={wake.busy} onChange={boot.setChecked} />
+        </>
       ) : (
         <Segmented
           id="dev-pill"
@@ -194,29 +225,38 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
 function PowerCycle() {
   const [confirm, setConfirm] = useState(false);
   const plug = useRun();
+  const boot = useBootSignIn();
+
+  function close() {
+    setConfirm(false);
+    boot.reset();
+  }
 
   async function cycle() {
-    await plug.go("/api/minidev/plug", { action: "cycle" });
-    setConfirm(false);
+    await plug.go("/api/minidev/plug", { action: "cycle", signIn: boot.consume() });
+    close();
   }
 
   return (
     <div className="mt-5 border-t border-line pt-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Frozen? Hard reboot through the smart plug.</span>
-        <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => setConfirm((v) => !v)}>
+        <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={plug.busy} onClick={() => (confirm ? close() : setConfirm(true))}>
           {plug.busy ? "Cycling…" : "Power-Cycle"}
         </Button>
       </div>
+      <Reveal open={confirm}>
+        <SignInCheckbox label="Sign in after reboot" checked={boot.checked} disabled={plug.busy} onChange={boot.setChecked} />
+      </Reveal>
       <ModeConfirm
         text={confirm ? "Cut MiniDev power for 10 s and reboot via smart plug?" : null}
         busy={plug.busy}
         confirmLabel="Cycle"
         busyLabel="Cycling…"
         onConfirm={cycle}
-        onCancel={() => setConfirm(false)}
+        onCancel={close}
       />
-      <StatusFeedback result={plug.result} okText="Smart plug cycle sent" />
+      <StatusFeedback result={plug.result} okText={boot.sent ? "Smart plug cycle sent (will sign in after reboot)" : "Smart plug cycle sent"} />
     </div>
   );
 }
