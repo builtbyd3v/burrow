@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { RunResult } from "./types";
 
 export const CLOUD = process.env.BURROW_CLOUD_DIR || `${process.env.HOME || "/opt/burrow"}/cloud`;
@@ -22,6 +22,13 @@ export function run(file: string, args: string[], timeoutMs = 30_000): Promise<R
     child.stdout?.on("data", add);
     child.stderr?.on("data", add);
   });
+}
+
+// Fire and forget: the child outlives the request. No shell.
+export function spawnDetached(file: string, args: string[]) {
+  const child = spawn(file, args, { detached: true, stdio: "ignore" });
+  child.on("error", (err) => console.error(`spawnDetached(${file}):`, err.message));
+  child.unref();
 }
 
 export function parseJson(text: string): unknown {

@@ -65,6 +65,14 @@
 - Off: removes the flag, unregisters the task, kills the guard process, and wakes the monitors. Off is instant; on asks for confirmation.
 - `status` is on only while the guard process runs. A failed on rolls back (no flag, no task). Desk escape when SSH is down: hold Ctrl+Alt+Shift and press F12.
 
+## Boot Sign-In (Dev & MiniDev)
+
+- One-shot checkboxes: **Sign in after boot** next to Wake Dev, and **Sign in after reboot** inside the MiniDev Power-Cycle confirm. Each applies to the next wake or reboot only.
+- Both PCs share one Windows Hello PIN, stored at `~/cloud/secrets/win-pin` (mode 600). It travels only over ssh stdin, never argv or logs.
+- `~/cloud/scripts/boot-signin.sh`: `arm <host>` / `clear <host>` set flags in `~/cloud/state/`; `unlock <host> [--dry-run]` signs in now; `wait-dev` waits up to 180 s for Dev Windows SSH (flag expires after 360 s); `check-minidev` runs at MiniDev boot (flag expires after 600 s). Log: `~/cloud/logs/boot-signin.log`.
+- `burrow-signin.ps1` lives on both PCs (`scp burrow-signin.ps1 <host>:burrow-signin.ps1`, hosts `dev-win` / `minidev-win`). `status` prints `locked`, `unlocked`, or `starting`. `unlock` runs a one-shot SYSTEM task that starts a worker in the console session and types the PIN on the Winlogon desktop with `SendInput`, following Win11's switch from the Default desktop (lock curtain) to Winlogon (PIN box).
+- MiniDev reboot hook: `control-center/instrumentation.ts` runs `boot-signin.sh check-minidev` when the Control Center starts and the MiniDev flag is armed.
+
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)
 
 - `deploy-repo <owner/repo> <subdomain> [--branch main] [--port 3000] [--project <name>] [--build-pack railpack|nixpacks|dockerfile] [--env-file <path|->] [--dry-run]`: creates a Coolify app from the installed GitHub App (`POST /api/v1/applications/private-github-app`, `instant_deploy: false`) at `https://<subdomain>.<domain>`. Redeploys automatically when the same repo already owns that subdomain; refuses (exit 1 / HTTP 409) when a different repo owns it.
