@@ -60,9 +60,9 @@ TARGETS=("${ONLINE[@]+"${ONLINE[@]}"}")
 [ ${#TARGETS[@]} -eq 0 ] && { echo "no PC online"; rm -rf "$LOCK"; exit 0; }
 
 wsl_run() {  # $1 = ssh alias, $2 = bash script text; stdin passes through
-  local b64; b64="$(printf '%s' "$2" | base64 | tr -d '\n')"
+  local b64; b64="$(printf '%s' "$2" | gzip -c | base64 | tr -d '\n')"
   timeout "${SYNC_STEP_TIMEOUT:-1200}" ssh "${SSH_OPTS[@]}" "$1" \
-    "wsl -d Ubuntu-24.04 -- bash -lc \"echo ${b64} | base64 -d > /tmp/sync_pcs.sh && bash /tmp/sync_pcs.sh && rm -f /tmp/sync_pcs.sh\""
+    "wsl -d Ubuntu-24.04 -- bash -lc \"echo ${b64} | base64 -d | gunzip > /tmp/sync_pcs.sh && bash /tmp/sync_pcs.sh && rm -f /tmp/sync_pcs.sh\""
 }
 
 # 2. Stage the snapshot.
