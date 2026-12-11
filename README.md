@@ -45,6 +45,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 
 - `control-center/`: Next.js 16 Control Center PWA (deployed to `~/cloud/control-center`).
 - `mcp-server/`: Zero-dependency Burrow MCP server (Node 24 native TypeScript, deployed to `~/cloud/burrow-mcp`, user unit `burrow-mcp.service`).
+- `x-mcp/`: Zero-dependency X API v2 MCP server with a SQLite spend guard (deployed to `~/cloud/x-mcp`, user unit `x-mcp.service`, tunnel `x.<domain>`).
 - `apps/burrow-macos/`: Native Swift/AppKit source, `Info.plist`, and icon generator for `Burrow.app`.
 - `compose/`: Docker Compose stacks for `batch2-sandboxes`, `batch3-hub` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
 - `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`dev-status.sh`, `dev-mode.sh`, `dev-apollo.sh`, `wake-dev.sh`, `host-metrics.sh`, `deploy-repo.sh`, `deploy-control-center.sh`, `swap-stack.sh`, `backup-minidev.sh`, `health-alert.sh`, `docker-weekly-cleanup.sh`, `coolify-token.sh`, `batch2-setup.sh`).
@@ -84,6 +85,7 @@ scripts/mac/build-burrow-app                  # build and install /Applications/
 scripts/minidev/deploy-control-center.sh --dry-run   # preview sync
 scripts/minidev/deploy-control-center.sh             # build in repo, sync to ~/cloud, restart, verify HTTP 200
 mcp-server/deploy.sh                                 # test, sync to ~/cloud/burrow-mcp, restart, Serve :3040
+x-mcp/deploy.sh                                      # test, sync to ~/cloud/x-mcp, restart, wait for /health
 ```
 
 Deploys never touch `~/cloud/.env` or the running Docker Compose stacks.

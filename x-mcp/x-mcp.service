@@ -1,0 +1,17 @@
+# systemd user unit. Installed by deploy.sh to ~/.config/systemd/user/ (Linger=yes keeps it up without a login).
+[Unit]
+Description=X MCP server with spend guard (127.0.0.1:3043, Cloudflare Tunnel x.<domain>)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/cloud/x-mcp
+ExecStart=/usr/bin/node src/main.ts
+Restart=always
+RestartSec=3
+MemoryMax=128M
+# tokens.json and ledger.db stay owner-only.
+UMask=0077
+
+[Install]
+WantedBy=default.target

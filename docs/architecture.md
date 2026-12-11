@@ -3,8 +3,8 @@
 ## TL;DR
 - **Users and actions**: MacBook, iPhone, iPad, and MCP agents operate MiniDev 24/7 over Tailscale and wake or toggle Dev only when burst compute or desktop streaming is needed.
 - **Boxes**: MacBook (controller + CLI + `Burrow.app` + native Moonlight), MiniDev (24/7 Windows + WSL2 Docker + Coolify + Cloudflare Tunnel + Control Center PWA + `burrow-mcp`; supports Performance Mode which stops Docker, `cloudflared`, `t3code`, and Apollo while keeping Control Center, Tailscale MCP, and SSH live), Dev (boots into WSL2 Work Mode; Apollo starts on demand; Performance Mode returns it to zero idle; RTX 4070 Ti + restic backup disk).
-- **Data flow**: Public traffic enters Cloudflare Tunnel to MiniDev Traefik (`*.<domain>`), `demo.<domain>`, `n8n.<domain>`, and `mcp.<domain>`; private UI, SSH, Docker, APIs, and Moonlight streams stay strictly inside Tailscale (`100.64.0.0/10`) and home LAN.
-- **Data model and endpoints**: Stateless Next.js Control Center (`:3030` -> Tailscale `:443`) and `burrow-mcp` (`:3041` -> Tailscale `:3040` + tunnel) execute an allowlisted set of scripts in `~/cloud/scripts/` and Coolify REST calls; Postgres 17 + pgvector, Redis 7, and Silo S3 store app state.
+- **Data flow**: Public traffic enters Cloudflare Tunnel to MiniDev Traefik (`*.<domain>`), `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>`, and `x.<domain>`; private UI, SSH, Docker, APIs, and Moonlight streams stay strictly inside Tailscale (`100.64.0.0/10`) and home LAN.
+- **Data model and endpoints**: Stateless Next.js Control Center (`:3030` -> Tailscale `:443`) and `burrow-mcp` (`:3041` -> Tailscale `:3040` + tunnel) execute an allowlisted set of scripts in `~/cloud/scripts/` and Coolify REST calls; Postgres 17 + pgvector, Redis 7, and Silo S3 store app state. `x-mcp` (`:3043` -> tunnel) is a separate process for the X API with a local SQLite spend ledger.
 - **Weak spots**: Single-node MiniDev holds all 24/7 services (mitigated by manual encrypted restic backups to Dev `D:`); Dev must never receive WSL2 commands when port `:2222` is closed.
 
 ---
@@ -22,6 +22,7 @@ flowchart TD
             TS["Tailscale Serve HTTPS (:443, :3021, :3040)"]
             CC["Control Center PWA (Next.js 16, systemd :3030)"]
             MCP["burrow-mcp (MCP Streamable HTTP, systemd --user :3041)"]
+            XMCP["x-mcp (X API v2 + spend guard, systemd --user :3043, SQLite ledger)"]
             Coolify["Coolify PaaS (:8000) + Traefik (:80)"]
             B2["Batch 2: SearXNG :8888, Browserless :3010, Webtop :3020"]
             B3["Batch 3: Postgres :5432, Redis :6379, S3 :9000, Mailpit :8025, n8n :5678, Ollama :11434, LiteLLM :4000"]
@@ -39,6 +40,8 @@ flowchart TD
     CF -->|"n8n.example.com"| B3
     CF -->|"demo.example.com"| MiniDev
     CF -->|"mcp.example.com (Bearer token)"| MCP
+    CF -->|"x.example.com (Bearer token; /x/callback for login)"| XMCP
+    XMCP -->|"OAuth 2.0 user token, capped spend"| XAPI["api.x.com"]
 
     User -->|"Tailscale HTTPS"| TS
     TS --> CC
@@ -71,9 +74,10 @@ flowchart TD
 ## Security Boundaries
 
 1. **Zero public exposure for internal tools**: SearXNG, Browserless, Webtop, Postgres, Redis, S3, Mailpit, Ollama, LiteLLM, Coolify (`:8000`), Apollo (`:47989/:47990`), and Control Center (`:443`) are reachable strictly over Tailscale (`100.64.0.0/10`) and home LAN (`192.168.0.0/16`). Dev's `llama.cpp` server (`:8081`) binds strictly to Dev's Tailscale IP, so even the home LAN cannot reach it.
-2. **Public routes on `cloudflared` (only 4)**: `demo.<domain>` (`127.0.0.1:18080`, active only while `demo` runs), `n8n.<domain>` (`127.0.0.1:5678`, owner login required), `mcp.<domain>` (`127.0.0.1:3041`, constant-time Bearer token required on `/mcp`), and `*.<domain>` -> Coolify Traefik (`:80`).
+2. **Public routes on `cloudflared` (only 5)**: `demo.<domain>` (`127.0.0.1:18080`, active only while `demo` runs), `n8n.<domain>` (`127.0.0.1:5678`, owner login required), `mcp.<domain>` (`127.0.0.1:3041`, constant-time Bearer token required on `/mcp`), `x.<domain>` (`127.0.0.1:3043`, Bearer token on `/mcp`; `/x/callback` accepts only a pending login state), and `*.<domain>` -> Coolify Traefik (`:80`).
 3. **Secrets stay off git**: All runtime passwords, API tokens, and private `ntfy.sh` topic live solely in `MiniDev:~/cloud/.env` (`chmod 600`). An off-box copy of `RESTIC_PASSWORD` lives at MacBook `~/.config/home-cloud/restic-password.txt` (`chmod 600`).
 4. **Fail-closed secret handling in UI and MCP**: `burrow-mcp` loads only `BURROW_MCP_TOKEN` and non-secret host keys from `.env`, keeping database and PaaS passwords out of its process memory. Control Center's Deploy tab sends env var key names only (never values) to the browser, streams `.env` inputs over body/stdin, and refuses to render build logs if env values cannot be read for masking.
 5. **No Docker socket proxy**: `tecnativa/docker-socket-proxy` was removed because `POST=1` + `CONTAINERS=1` permitted arbitrary container creation. Control Center and `burrow-mcp` run on the host and invoke fixed scripts and `docker start|stop|restart|logs` with `execFile` (no shell).
 6. **Dev Performance Mode guardrail**: Every script and agent probes `dev:2222` before targeting Dev WSL2. Closed `:2222` means Dev is off or in Performance Mode; `wsl.exe` is never invoked remotely during Performance Mode.
 7. **Dev idle cost**: `ApolloService` is `Manual`; `T3Code-WSL-Autostart` has a boot trigger, so Dev boots into Work Mode. Control Center and scripts start Apollo with `Start-Service` over Windows SSH `:22` (elevated session, no UAC) and probe state with TCP only (`:22`, `:47989`), so the 15 s dashboard poll never spawns a process on Dev.
+8. **X content stays out of `burrow-mcp`**: posts are untrusted text that can carry prompt injection, so `x-mcp` runs as its own process with no tools beyond X and no access to `dev_mode` or `deploy_repo`. It reads only `X_*` keys and `BURROW_DOMAIN` from `.env`; X tokens live in `~/cloud/x-mcp/tokens.json` (mode 600, rotated atomically).
