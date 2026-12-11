@@ -16,13 +16,11 @@ if (token.length < 32) {
   console.error("X_MCP_TOKEN missing or shorter than 32 chars; refusing to start.");
   process.exit(1);
 }
-if (!cfg.env.X_CLIENT_ID) {
-  console.error("X_CLIENT_ID missing; refusing to start.");
-  process.exit(1);
-}
+// Without X credentials the server still starts (auth and spend_report work); X tools then say to log in.
+if (!cfg.env.X_CLIENT_ID) console.warn("X_CLIENT_ID missing in ~/cloud/.env: X tools fail until it is added and npm run login is done.");
 mkdirSync(dirname(cfg.ledgerPath), { recursive: true, mode: 0o700 });
 const limits = loadLimits(cfg.env);
-const x = new XClient({ store: new TokenStore(cfg.tokensPath), clientId: cfg.env.X_CLIENT_ID, clientSecret: cfg.env.X_CLIENT_SECRET });
+const x = new XClient({ store: new TokenStore(cfg.tokensPath), clientId: cfg.env.X_CLIENT_ID ?? "", clientSecret: cfg.env.X_CLIENT_SECRET });
 const ctx: Ctx = { x, ledger: new Ledger(cfg.ledgerPath, limits), limits };
 
 async function callback(q: URLSearchParams) {
