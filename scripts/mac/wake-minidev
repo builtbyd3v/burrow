@@ -45,7 +45,7 @@ fi
 if ! ssh -o BatchMode=yes -o ConnectTimeout=3 "$HOST" "echo ok" >/dev/null 2>&1; then
   cat >&2 <<'MSG'
 Dev is offline or unreachable, so it cannot send the packet.
-Power-cycle MiniDev with its Alexa smart plug: Off, wait 10s, On.
+Power-cycle MiniDev with its Alexa smart plug: Off, wait 5s, On.
 BIOS "AC BACK = Always On" boots it when power returns.
 MSG
   exit 1
@@ -64,5 +64,5 @@ while (( SECONDS < 60 )); do
   fi
   sleep 3
 done
-echo "MiniDev not reachable after 60s. Cycle its Alexa smart plug (Off, 10s, On)." >&2
+echo "MiniDev not reachable after 60s. Cycle its Alexa smart plug (Off, 5s, On)." >&2
 exit 1

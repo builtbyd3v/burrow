@@ -52,7 +52,7 @@
 
 ## Stream State & End Stream
 
-- Streams card (below the PC cards): one tile per PC with status, **Web view**, **Moonlight** (Mac, burrow://), End stream, End on leave, Private, Settings, and Dev's Start/Stop Apollo; plus **Both side by side**. PC cards keep only mode, metrics, and MiniDev's Power-Cycle. Views embed the bridge's `stream.html?hostId=&appId=` (Desktop app) in the card, so no separate window opens. A PC that is not streaming gets a prompt first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` starts the Desktop session (Apollo admin API; starts Dev's ApolloService if needed), then the view opens. `GET /api/web-stream` returns the current bridge host and app ids. Success messages hide after 5 s.
+- Streams card (below the PC cards): one tile per PC with status, **Web view**, **Moonlight** (Mac, burrow://), End stream, End on leave, Private, Settings, and Dev's Start/Stop Apollo; plus **Both side by side**. PC cards keep only mode, metrics, and Power controls: **Shut down** (`POST /api/shutdown {host, signIn?}` -> `shutdown-pc.sh <host>`), plus MiniDev's Power-Cycle. Views embed the bridge's `stream.html?hostId=&appId=` (Desktop app) in the card, so no separate window opens. A PC that is not streaming gets a prompt first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` starts the Desktop session (Apollo admin API; starts Dev's ApolloService if needed), then the view opens. `GET /api/web-stream` returns the current bridge host and app ids. Success messages hide after 5 s.
 
 - `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. The Streams card shows a green Streaming label per PC and a red End stream while streaming.
 - `dev-apollo.sh end <host>` calls `POST /api/apps/close` (Apollo restores the physical monitors), falls back to `Restart-Service ApolloService`, then runs `burrow-private.ps1 wake` to wake sleeping monitors.
@@ -67,9 +67,9 @@
 
 ## Boot Sign-In (Dev & MiniDev)
 
-- One-shot checkboxes: **Sign in after boot** next to Wake Dev, and **Sign in after reboot** inside the MiniDev Power-Cycle confirm. Each applies to the next wake or reboot only.
+- One-shot checkboxes: **Sign in after boot** next to Wake Dev, and a visible **Sign in after boot** in MiniDev's Power footer that applies to both Power-Cycle (flag expires after 600 s) and Shut down (flag expires after 24 h / 86400 s). Each applies to the next wake or boot only.
 - Both PCs share one Windows Hello PIN, stored at `~/cloud/secrets/win-pin` (mode 600). It travels only over ssh stdin, never argv or logs.
-- `~/cloud/scripts/boot-signin.sh`: `arm <host>` / `clear <host>` set flags in `~/cloud/state/`; `unlock <host> [--dry-run]` signs in now; `wait-dev` waits up to 180 s for Dev Windows SSH (flag expires after 360 s); `check-minidev` runs at MiniDev boot (flag expires after 600 s). Log: `~/cloud/logs/boot-signin.log`.
+- `~/cloud/scripts/boot-signin.sh`: `arm <host> [ttl_seconds]` / `clear <host>` set flags in `~/cloud/state/`; `unlock <host> [--dry-run]` signs in now; `wait-dev` waits up to 180 s for Dev Windows SSH (flag expires after 360 s by default); `check-minidev` runs at MiniDev boot (flag expires after 600 s by default). A `ttl_seconds` given to `arm` replaces the default. Log: `~/cloud/logs/boot-signin.log`.
 - `burrow-signin.ps1` lives on both PCs (`scp burrow-signin.ps1 <host>:burrow-signin.ps1`, hosts `dev-win` / `minidev-win`). `status` prints `locked`, `unlocked`, or `starting`. `unlock` runs a one-shot SYSTEM task that starts a worker in the console session and types the PIN on the Winlogon desktop with `SendInput`, following Win11's switch from the Default desktop (lock curtain) to Winlogon (PIN box).
 - MiniDev reboot hook: `control-center/instrumentation.ts` runs `boot-signin.sh check-minidev` when the Control Center starts and the MiniDev flag is armed.
 

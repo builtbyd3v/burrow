@@ -172,7 +172,7 @@ final class BurrowStore: ObservableObject {
                 return
             }
             if (200...299).contains(http.statusCode) {
-                plugResult = (true, "Power-cycle sent. MiniDev will reboot in ~15 s.")
+                plugResult = (true, "Power-cycle sent. MiniDev will reboot in ~10 s.")
             } else {
                 let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
                 plugResult = (false, err ?? "Voice Monkey returned HTTP \(http.statusCode).")
