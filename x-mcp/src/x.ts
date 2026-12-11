@@ -88,7 +88,9 @@ export class XClient {
     if (t.expires_at - this.now() > REFRESH_MARGIN_MS) return t.access_token;
     this.refreshing ??= this.tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh_token })
       .then((n) => {
-        this.store.save({ ...n, user_id: t.user_id, username: t.username });
+        // Re-read: me() may have cached the user id while the refresh was in flight.
+        const cur = this.store.load() ?? t;
+        this.store.save({ ...n, user_id: cur.user_id, username: cur.username });
         return n.access_token;
       })
       .finally(() => {

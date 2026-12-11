@@ -85,7 +85,7 @@ test("the ledger survives a restart", () => {
 });
 
 test("URL detection fails closed on links and bare domains", () => {
-  for (const t of ["read https://a.co/x", "see www.example", "visit example.com today", "docs.x.com/pricing"]) assert.ok(hasUrl(t), t);
+  for (const t of ["read https://a.co/x", "see www.example", "visit example.com today", "docs.x.com/pricing", "see foo_example.com", "пример.рф", "例え.jp"]) assert.ok(hasUrl(t), t);
   for (const t of ["hello world", "pi is 3.14", "e.g. this", "ship it."]) assert.ok(!hasUrl(t), t);
 });
 
@@ -96,6 +96,7 @@ test("max_results defaults to 10, clamps to 25, and never drops below the endpoi
   assert.equal(clampMax(7.9, l), 7);
   assert.equal(clampMax(3, l, 10), 10); // search/recent minimum
   assert.throws(() => clampMax("10", l), InputError);
+  assert.throws(() => clampMax(undefined, limits({ maxResultsHard: 5 }), 10), /needs at least 10/); // the hard max stays hard
 });
 
 test("limits come from env with the agreed defaults, and bad values stop startup", () => {

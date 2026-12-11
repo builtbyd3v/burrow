@@ -148,6 +148,38 @@ test("an X error costs nothing; a network failure keeps the worst case", async (
   assert.equal(spent().lifetime.totalMicros, 20_000);
 });
 
+test("a 2xx with an unreadable body keeps the worst case, and a write still counts", async () => {
+  route = () => new Response("not json", { status: 201 });
+  const p = await call("post_tweet", { text: "hi" });
+  assert.equal(p.isError, true);
+  assert.match(p.content[0].text, /check the timeline before retrying/);
+  route = () => new Response("<html>", { status: 200 });
+  await call("search_recent", { query: "q", max_results: 25 });
+  const r = spent();
+  assert.deepEqual(r.lifetime.byCategory, { post_create: 15_000, post_read: 125_000 });
+  assert.equal(r.today.writes, 1);
+});
+
+test("a 5xx on a write keeps the worst case and counts toward the post cap; a 4xx costs nothing", async () => {
+  route = () => json(503, { title: "Service Unavailable" });
+  const r = await call("delete_tweet", { id: "5" });
+  assert.match(r.content[0].text, /outcome unknown/);
+  route = () => json(403, { detail: "Forbidden" });
+  await call("post_tweet", { text: "hi" });
+  assert.deepEqual(spent().lifetime.byCategory, { delete: 10_000 });
+  assert.equal(spent().today.writes, 1);
+});
+
+test("a malformed request path gets 400 instead of crashing the server", async () => {
+  const { request } = await import("node:http");
+  const status = await new Promise<number>((resolve, reject) => {
+    const u = new URL(base);
+    request({ host: u.hostname, port: u.port, path: "//", method: "GET" }, (res) => resolve(res.statusCode ?? 0)).on("error", reject).end();
+  });
+  assert.equal(status, 400);
+  assert.equal((await fetch(`${base}/health`)).status, 200, "still up");
+});
+
 test("without an X login a tool fails and reserves nothing", async () => {
   store.save({ access_token: "", refresh_token: "", expires_at: 0 });
   route = () => json(400, { error: "invalid_request" });

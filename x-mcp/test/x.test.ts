@@ -63,6 +63,21 @@ test("user ids learned later survive a token refresh", async () => {
   assert.equal(store.load()?.username, "me");
 });
 
+test("an id cached while a refresh is in flight is not lost", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const { x, store } = setup(expired, async () => {
+    await gate;
+    return json(200, { access_token: "n", refresh_token: "r2", expires_in: 60 });
+  });
+  const p = x.token();
+  store.save({ ...expired, user_id: "42", username: "me" }); // me() caching the id meanwhile
+  release();
+  await p;
+  assert.equal(store.load()?.user_id, "42");
+  assert.equal(store.load()?.refresh_token, "r2");
+});
+
 test("a rejected refresh says to log in again", async () => {
   const { x } = setup(expired, () => json(400, { error: "invalid_request", error_description: "Value passed for the token was invalid." }));
   await assert.rejects(x.token(), /log in again: npm run login/);

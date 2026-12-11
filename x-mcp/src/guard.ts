@@ -55,12 +55,14 @@ export function loadLimits(env: Record<string, string | undefined>): Limits {
 // (search/recent needs 10, users/:id/tweets needs 5), so the estimate always matches what X may return.
 export function clampMax(v: unknown, l: Limits, endpointMin = 1): number {
   if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v))) throw new InputError("max_results must be a number");
+  if (endpointMin > l.maxResultsHard) throw new InputError(`this endpoint needs at least ${endpointMin} results, above X_MAX_RESULTS_HARD (${l.maxResultsHard})`);
   const n = v === undefined ? l.maxResultsDefault : Math.floor(v);
   return Math.max(endpointMin, Math.min(n, l.maxResultsHard));
 }
 
 // X auto-links bare domains too, and any link bills the $0.20 rate. Fail closed: a false positive only needs allow_url.
-const URL_RE = /https?:\/\/|\bwww\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\b/i;
+// Unicode letters cover IDN domains (пример.рф); "_" before a domain still links (foo_example.com).
+const URL_RE = /https?:\/\/|www\.|[\p{L}\p{N}_-]+(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/iu;
 export const hasUrl = (text: string) => URL_RE.test(text);
 
 export type Row = { id: number; ts: string; tool: string; category: Category; units: number; estimate: number; cost: number; status: string };

@@ -91,12 +91,15 @@ export function createMcpServer({ token, ctx, origins = [], callback }: Opts) {
   const authed = (h: string | undefined) => !!h?.startsWith("Bearer ") && timingSafeEqual(sha(h.slice(7)), want);
 
   return createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    // A malformed target such as "//" makes new URL throw; on a public tunnel that must be a 400, not a crash.
+    const url = URL.parse(req.url ?? "/", "http://localhost");
+    if (!url) return send(res, 400, { error: "bad request" });
+    const path = url.pathname;
     if (path === "/health" && req.method === "GET") return send(res, 200, { ok: true, name: "x-mcp" });
     // The X redirect lands here from the user's browser, so it carries no Bearer token; only the pending login state unlocks it.
     // The query string holds the one-time code: never log it.
     if (path === "/x/callback" && req.method === "GET" && callback) {
-      const r = await callback(new URL(req.url ?? "/", "http://localhost").searchParams).catch((e: unknown) => ({
+      const r = await callback(url.searchParams).catch((e: unknown) => ({
         status: 400,
         text: e instanceof Error ? e.message : "Login failed",
       }));

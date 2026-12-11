@@ -1,5 +1,5 @@
 // The 9 X tools. Every billable request goes through billed(): reserve the worst case, call X, settle the real cost.
-import { type Category, InputError, type Ledger, type Limits, RATES, clampMax, hasUrl, usd } from "./guard.ts";
+import { type Category, InputError, type Ledger, type Limits, RATES, clampMax, hasUrl, isWrite, usd } from "./guard.ts";
 import type { XClient } from "./x.ts";
 
 export type Ctx = { x: XClient; ledger: Ledger; limits: Limits };
@@ -47,18 +47,29 @@ async function billed(c: Ctx, tool: string, category: Category, units: number, r
   try {
     res = await c.x.request(req.method, req.path, req.query, req.body);
   } catch (e) {
-    c.ledger.unknown(r.id); // timeout or network error: X may have billed it, so the worst case stays
-    throw new Error(`X request failed (${e instanceof Error ? e.message : String(e)}); outcome unknown, ${usd(r.estimateMicros)} stays on the ledger. Do not retry a post blindly: check the timeline first.`);
+    return unsure(c, r, `X request failed (${e instanceof Error ? e.message : String(e)})`);
   }
+  const write = isWrite(category);
+  // A 5xx on a write may still have posted (and billed): treat it like a network error. A 4xx was refused, so it costs nothing.
+  if (res.status >= 500 && write) return unsure(c, r, `X answered HTTP ${res.status}`);
   if (res.status >= 400) {
     c.ledger.fail(r.id);
     throw xError(res.status, res.body);
   }
+  if (res.body === null) {
+    if (write) c.ledger.settle(r.id, 1); // the write went through: bill it, then say so
+    else c.ledger.unknown(r.id); // no count to settle from: keep the worst case
+    throw new Error(`X answered HTTP ${res.status} with an unreadable body; ${write ? "the write probably went through: check the timeline before retrying" : `${usd(r.estimateMicros)} stays on the ledger`}.`);
+  }
   const n = count(res.body);
-  const cost = c.ledger.settle(r.id, isList(category) ? n : n > 0 ? 1 : 0);
+  const cost = c.ledger.settle(r.id, write ? 1 : n);
   return { body: res.body as { data?: unknown; meta?: { next_token?: string } }, cost, category, n };
 }
-const isList = (c: Category) => c === "post_read" || c === "user_read" || c === "owned_read";
+
+function unsure(c: Ctx, r: { id: number; estimateMicros: number }, why: string): never {
+  c.ledger.unknown(r.id); // X may have billed it, so the worst case stays
+  throw new Error(`${why}; outcome unknown, ${usd(r.estimateMicros)} stays on the ledger. Do not retry a post blindly: check the timeline first.`);
+}
 
 function costLine(c: Ctx, spent: { cost: number; category: Category; n: number }[]) {
   const total = spent.reduce((a, s) => a + s.cost, 0);
@@ -159,8 +170,9 @@ export const TOOLS: Tool[] = [
       if (!id) {
         const u = await billed(c, "get_user_tweets", "user_read", 1, { method: "GET", path: `/2/users/by/username/${name}` });
         spent.push(u);
-        id = (u.body.data as { id?: string } | undefined)?.id;
-        if (!id) throw new Error(`No X user named @${name}`);
+        const found = (u.body.data as { id?: unknown } | undefined)?.id;
+        if (typeof found !== "string" || !ID.test(found)) throw new Error(`No X user named @${name}`);
+        id = found;
       }
       const category: Category = id === self.id ? "owned_read" : "post_read";
       const s = await billed(c, "get_user_tweets", category, max, { method: "GET", path: `/2/users/${id}/tweets`, query: q });
