@@ -164,7 +164,7 @@ private struct PowerSheet: View {
 
                         if confirmCycle {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text("Cut MiniDev power for 10 s and reboot?")
+                                Text("Cut MiniDev power for 5 s and reboot?")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(Color.burrowFg)
                                 HStack(spacing: 10) {

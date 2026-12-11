@@ -304,15 +304,15 @@ export function ResultText({ result }: { result: ApiResult | null }) {
   );
 }
 
-type ModeConfirmProps = { text: string | null; busy: boolean; confirmLabel?: string; busyLabel?: string; onConfirm: () => void; onCancel: () => void };
+type ModeConfirmProps = { text: string | null; busy: boolean; confirmLabel?: string; busyLabel?: string; danger?: boolean; onConfirm: () => void; onCancel: () => void };
 
-export function ModeConfirm({ text, busy, confirmLabel = "Switch", busyLabel = "Switching…", onConfirm, onCancel }: ModeConfirmProps) {
+export function ModeConfirm({ text, busy, confirmLabel = "Switch", busyLabel = "Switching…", danger = false, onConfirm, onCancel }: ModeConfirmProps) {
   return (
     <Reveal open={text !== null}>
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-raised px-3.5 py-2.5">
+      <div className={`mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border ${danger ? "border-bad/40" : "border-accent/35"} bg-raised px-3.5 py-2.5`}>
         <p className="min-w-44 flex-1 text-xs font-medium text-fg">{text}</p>
         <div className="flex items-center gap-2">
-          <Button tone="primary" className="h-8 px-3.5 text-xs" disabled={busy} onClick={onConfirm}>
+          <Button tone={danger ? "danger" : "primary"} className="h-8 px-3.5 text-xs" disabled={busy} onClick={onConfirm}>
             {busy ? busyLabel : confirmLabel}
           </Button>
           <Button tone="ghost" className="h-8 px-3 text-xs" disabled={busy} onClick={onCancel}>
