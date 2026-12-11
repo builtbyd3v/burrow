@@ -19,6 +19,8 @@ export type AppDetail = {
   status: string;
 };
 
+export type ScreenState = "locked" | "unlocked" | "starting";
+
 export type HostMetrics = {
   ram: { total: number; used: number; available: number };
   diskC: { total: number; used: number; avail: number; pct: number };
@@ -26,6 +28,7 @@ export type HostMetrics = {
   uptimeSec: number;
   cloudflaredActive: boolean;
   tailscaleCertExpiry: string | null;
+  screen?: ScreenState | null;
 };
 
 export type MiniDevState = "work" | "performance";

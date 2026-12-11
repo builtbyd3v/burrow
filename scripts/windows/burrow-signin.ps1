@@ -1,17 +1,19 @@
 # Sign in at the Windows lock or logon screen with the Windows Hello PIN, so a remote boot or wake lands on a desktop.
 #   unlock : (default) read the PIN from stdin and type it into LogonUI. Prints Signed in. or Already signed in.
+#   lock   : lock the signed-in user's screen (LockWorkStation, run in their session by a one-shot task). Prints Locked. or Already locked.
 #   status : locked while LogonUI.exe runs, unlocked when a user is signed in, else starting (fresh boot).
 #   system / worker : internal stages, run by the one-shot BurrowSignin task.
 # How: SSH runs in session 0 and cannot reach the lock screen. A one-shot SYSTEM task copies its own token into the
 # console session and starts the worker on the WinSta0\Winlogon desktop, where SendInput reaches LogonUI.
 # The PIN never touches a command line: stdin -> SYSTEM-only file in C:\ProgramData\Burrow\signin -> worker, deleted in finally.
 # Run elevated (the dev-win / minidev-win SSH sessions are). Copy with: scp burrow-signin.ps1 <host>:burrow-signin.ps1
-param([ValidateSet('unlock', 'status', 'system', 'worker')][string]$Action = 'unlock')
+param([ValidateSet('unlock', 'lock', 'status', 'system', 'worker')][string]$Action = 'unlock')
 $ErrorActionPreference = 'Stop'
 $dir = 'C:\ProgramData\Burrow\signin'
 $pinFile = "$dir\pin"
 $log = "$dir\signin.log"
 $task = 'BurrowSignin'
+$lockTask = 'BurrowLock'
 function Test-Locked { [bool](Get-Process LogonUI -ErrorAction SilentlyContinue) }
 function Write-Log($m) { Add-Content $log "$(Get-Date -Format s) [$Action] $m" }
 $system = [Security.Principal.SecurityIdentifier]'S-1-5-18'
@@ -54,6 +56,23 @@ switch ($Action) {
       Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
       Remove-Item $pinFile -Force -ErrorAction SilentlyContinue
     }
+  }
+  'lock' {
+    if (Test-Locked) { 'Already locked.'; return }
+    $user = (Get-CimInstance Win32_ComputerSystem).UserName
+    if (-not $user) { Write-Error 'No signed-in user session to lock.'; exit 3 }
+    try {
+      $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\rundll32.exe" -Argument 'user32.dll,LockWorkStation'
+      $who = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+      Register-ScheduledTask -TaskName $lockTask -Action $act -Principal $who -Force | Out-Null
+      Start-ScheduledTask -TaskName $lockTask
+      $end = (Get-Date).AddSeconds(5)
+      while (-not (Test-Locked) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 250 }
+    } finally {
+      Unregister-ScheduledTask -TaskName $lockTask -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Locked)) { Write-Error 'Screen did not lock.'; exit 1 }
+    'Locked.'
   }
   'system' {
     # SYSTEM in session 0: start the worker as SYSTEM in the console session, on the Winlogon desktop.
