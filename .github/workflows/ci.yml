@@ -67,6 +67,15 @@ jobs:
         working-directory: mcp-server
         run: npm test
 
+      # x-mcp borrows tsc the same way.
+      - name: x-mcp typecheck
+        working-directory: x-mcp
+        run: npm run typecheck
+
+      - name: x-mcp test
+        working-directory: x-mcp
+        run: npm test
+
       - name: react-doctor (new issues only)
         if: github.event_name == 'pull_request'
         working-directory: control-center

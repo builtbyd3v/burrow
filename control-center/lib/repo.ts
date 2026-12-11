@@ -81,7 +81,7 @@ export const buildHead = (status: string, createdAt: string) =>
   `Build ${status.replace(/_/g, " ") || "unknown"}${createdAt ? ` (${createdAt.slice(0, 16).replace("T", " ")} UTC)` : ""}`;
 
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
-export const RESERVED = ["n8n", "demo", "www", "mcp"];
+export const RESERVED = ["n8n", "demo", "www", "mcp", "x"];
 export const SUBDOMAIN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const EDIT_BUILD_PACKS = ["railpack", "nixpacks", "dockerfile", "static"];
 

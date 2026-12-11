@@ -51,7 +51,7 @@ if [[ $MODE == deploy ]]; then
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "bad repo '$REPO': use owner/repo"
   [[ $SUB =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "bad subdomain '$SUB': lowercase letters, digits, inner dashes"
   # cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
-  [[ $SUB =~ ^(n8n|demo|www|mcp)$ ]] && die "$SUB.$ZONE is reserved by the tunnel"
+  [[ $SUB =~ ^(n8n|demo|www|mcp|x)$ ]] && die "$SUB.$ZONE is reserved by the tunnel"
   [[ $BRANCH =~ ^[A-Za-z0-9._/-]+$ && $BRANCH != -* && $BRANCH != *..* ]] || die "bad branch '$BRANCH'"
   [[ $PORT =~ ^[0-9]{1,5}$ ]] && (( 10#$PORT >= 1 && 10#$PORT <= 65535 )) || die "bad port '$PORT': 1..65535"
   PORT=$((10#$PORT))

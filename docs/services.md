@@ -1,7 +1,7 @@
 # Burrow Services Catalog
 
 ## TL;DR
-- **Core PaaS**: Coolify v4.7.10 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, and `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
+- **Core PaaS**: Coolify v4.7.10 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
 - **Batch 2 (Sandboxes on MiniDev)**: SearXNG (`:8888`), Browserless v2 Chromium (`:3010`), Webtop Ubuntu XFCE (`:3021` HTTPS, stopped by default), plus weekly cleanup and 15-min health alert systemd timers.
 - **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`), Redis 7 (`:6379`), Silo S3 (`:9000/:9001`), Mailpit (`:1025/:8025`), n8n (`https://n8n.<domain>`), Ollama (`:11434`, GPU embeddings), LiteLLM (`:4000`), and manual encrypted `restic` backups to Dev `D:`.
 - **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>`, native Swift `/Applications/Burrow.app`, and zero-dependency `burrow-mcp`.
@@ -15,6 +15,7 @@
 |---|---|---|---|---|
 | Control Center PWA | `https://minidev.tailnet.ts.net` (`127.0.0.1:3030` -> Serve `:443`) | Tailscale HTTPS | 512M | systemd `home-control-center.service` (`~/cloud/control-center`) |
 | Burrow MCP | `https://mcp.example.com/mcp` (tunnel) and `https://minidev.tailnet.ts.net:3040/mcp` (Serve `:3040`), both -> `127.0.0.1:3041`, `GET /health` | Public + Bearer token | 128M | systemd user unit `burrow-mcp.service` (`~/cloud/burrow-mcp`) |
+| X MCP | `https://x.example.com/mcp` (tunnel) -> `127.0.0.1:3043`, `GET /health`, `GET /x/callback` (one-time login) | Public + Bearer token | 128M | systemd user unit `x-mcp.service` (`~/cloud/x-mcp`) |
 | Coolify Dashboard | `http://minidev.tailnet.ts.net:8000` | Tailscale / LAN | - | Coolify v4.7.10 (`host.docker.internal:2222`) |
 | Coolify Proxy (Traefik v3.7) | `*.example.com` -> tunnel -> `:80` (also `:8080`) | Public (Cloudflare) | - | Config in Coolify DB + `/data/coolify/proxy/docker-compose.yml`. No `:443` binding (taken on WSL2 mirrored networking) |
 | SearXNG | `http://minidev.tailnet.ts.net:8888` (`/search?q=...&format=json`) | Tailscale / LAN | 512m | `compose/batch2-sandboxes/docker-compose.yml` |
@@ -80,7 +81,7 @@
 - **Write-only `.env` handling**: `--env-file` (or the Deploy tab `.env` textarea) parses `KEY=value` lines (`#` comments, `export `, quotes supported) and applies them via `PATCH /api/v1/applications/{uuid}/envs/bulk` before triggering `POST /api/v1/deploy`. Values travel on stdin or JSON body, never in argv, URLs, or error messages.
 - **Fail-closed build log masking**: the Deploy tab Logs drawer shows the last 80 visible build lines when the latest deployment failed or no container logs exist; otherwise container logs plus latest build status. Hidden Coolify debug entries are dropped, `--env 'K=V'` values are masked, and every env `value` and `real_value` of 6+ chars is replaced with `***`. If env values cannot be fetched or any value is hidden/empty, logs stay hidden rather than risk exposure.
 - **Full CRUD in Deploy tab**: Edit drawer loads `GET /api/coolify/{uuid}` (settings and env key names only, never values), patches only changed fields (`PATCH /api/v1/applications/{uuid}`), deletes individual env keys and preview twins (`DELETE /api/coolify/{uuid}/envs/{envUuid}`), and deletes apps with inline confirmation (`DELETE /api/v1/applications/{uuid}?delete_configurations=true&delete_volumes=true&docker_cleanup=true`).
-- **Reserved subdomains**: `n8n`, `demo`, `www`, `mcp` (routed above the wildcard in `cloudflared`).
+- **Reserved subdomains**: `n8n`, `demo`, `www`, `mcp`, `x` (routed above the wildcard in `cloudflared`).
 - **HTTPS loop prevention**: Apps are created with `is_force_https_enabled: false` because Cloudflare terminates public HTTPS and forwards HTTP to Traefik `:80`.
 
 ## Burrow MCP (`burrow-mcp`)
@@ -102,6 +103,15 @@
   ```
 - **Deploy & tests**: `mcp-server/deploy.sh` runs all 15 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
 
+## X MCP (`x-mcp`)
+
+- **Why separate**: posts are untrusted text (prompt injection), so X tools never share a process with `burrow-mcp`'s `dev_mode` or `deploy_repo`. Same zero-dependency transport (copied from `mcp-server/src/mcp.ts`), its own token `X_MCP_TOKEN`.
+- **Tools (9)**: `search_recent`, `get_tweet`, `get_user`, `get_user_tweets`, `get_home_timeline`, `get_bookmarks`, `post_tweet`, `delete_tweet` (`destructiveHint`), `spend_report` (free, local). Reads carry `readOnlyHint`. No expansions, lean fields.
+- **Spend guard** (`x-mcp/src/guard.ts`): rates from the X pay-per-use pricing page in one `RATES` object (post read $0.005, user read $0.010, owned read $0.001, post $0.015, post with URL $0.20, delete counted at $0.010). Before each request it reserves the worst case (`max_results` x rate) in SQLite and refuses past a cap; after it, it settles the real count. Caps in `.env`: `X_DAILY_READ_CAP_USD` (1.00), `X_DAILY_POST_CAP` (10 posts + deletes), `X_TOTAL_CAP_USD` (90, lifetime), `X_MAX_RESULTS_DEFAULT` (10), `X_MAX_RESULTS_HARD` (25). Days reset at 00:00 UTC. `post_tweet` refuses links and bare domains unless `allow_url: true`.
+- **X auth**: OAuth 2.0 Authorization Code + PKCE (bookmarks need it; OAuth 1.0a token exchange does not grant `bookmark.read`). Scopes `tweet.read tweet.write users.read bookmark.read offline.access`. Login: `cd ~/cloud/x-mcp && npm run login` prints the authorize URL; X redirects to `https://x.<domain>/x/callback`. Tokens in `~/cloud/x-mcp/tokens.json` (mode 600), refreshed single-flight and written atomically. Ledger: `~/cloud/x-mcp/ledger.db`.
+- **Client config**: claude.ai, Duet, Desktop and mobile: Settings > Connectors > custom, URL `https://x.example.com/mcp`, header `Authorization: Bearer <X_MCP_TOKEN>`. Claude Code: `{"type": "http", "url": "https://x.example.com/mcp", "headers": {"Authorization": "Bearer ${X_MCP_TOKEN}"}}`.
+- **Deploy & tests**: `x-mcp/deploy.sh` runs the `node --test` suite, adds `X_MCP_TOKEN` to `.env` if missing (never printed), syncs `src/` to `~/cloud/x-mcp`, restarts `x-mcp.service`, and waits for `/health`.
+
 ## iPhone & iPad Control MCP (MacBook Pro)
 
 - **Host**: `iphone-control` on the MacBook Pro (`brew install derrors/tap/iphone-control`), viewer listening on `127.0.0.1:8201` (`IPHONE_CONTROL_VIEWER_PORT=8201`, TLS on, `IPHONE_CONTROL_VIEWER_LAN=1`). Tailscale Serve exposes `:8200 -> https+insecure://127.0.0.1:8201` at `https://macbook-pro.tailnet.ts.net:8200/mcp` with a live 60 fps viewer (Tailscale-only).
@@ -114,6 +124,7 @@
 - `cloudflared-minidev.service`: 24/7 Cloudflare Tunnel (`/etc/cloudflared/config.yml`).
 - `home-control-center.service`: Next.js 16 Control Center on `127.0.0.1:3030` (`MemoryMax=512M`, `EnvironmentFile=~/cloud/.env`).
 - `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
+- `x-mcp.service` (user unit): X MCP server on `127.0.0.1:3043` (`MemoryMax=128M`, `UMask=0077`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
 - `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Performance Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
