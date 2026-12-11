@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { EDIT_BUILD_PACKS, ZONE, type EnvKey } from "@/lib/repo";
-import { CORE_CONTAINERS, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview } from "@/lib/types";
+import { CORE_CONTAINERS, type AppDetail, type Container, type DevState, type GithubRepo, type GithubRepos, type MiniDevState, type Overview, type ScreenState } from "@/lib/types";
 import { Button, Card, Dot, EXPO, LinkButton, LogDrawer, ModeConfirm, Reveal, ResultText, Segmented, StatusFeedback, useRun } from "./bits";
 import { Streams } from "./web-stream";
 
@@ -89,31 +89,6 @@ const DEV_CONFIRM: Record<Exclude<DevState, "offline">, string> = {
   work: "End Performance Mode and start WSL2?",
 };
 
-type SignInCheckboxProps = { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void };
-
-// One-shot: applies to the next wake or reboot only.
-function SignInCheckbox({ label, checked, disabled, onChange }: SignInCheckboxProps) {
-  return (
-    <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-muted transition-colors duration-150 hover:text-fg">
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-accent" />
-      {label}
-    </label>
-  );
-}
-
-// `sent` is the value that went with the last request, for the success message.
-function useBootSignIn() {
-  const [checked, setChecked] = useState(false);
-  const [sent, setSent] = useState(false);
-  const reset = () => setChecked(false);
-  const consume = () => {
-    setSent(checked);
-    reset();
-    return checked;
-  };
-  return { checked, setChecked, sent, consume, reset };
-}
-
 type DevControlProps = { state: DevState | null; reload: () => void };
 
 // Offline shows a clean Wake Dev action instead of disabled mode tabs.
@@ -122,7 +97,6 @@ export function DevControl({ state, reload }: DevControlProps) {
   const [lastTarget, setLastTarget] = useState<Exclude<DevState, "offline"> | "wake" | null>(null);
   const mode = useRun();
   const wake = useRun();
-  const boot = useBootSignIn();
   const offline = state === "offline";
 
   async function confirm() {
@@ -136,16 +110,14 @@ export function DevControl({ state, reload }: DevControlProps) {
 
   async function sendWake() {
     setLastTarget("wake");
-    await wake.go("/api/dev/mode", { action: "wake", signIn: boot.consume() });
+    await wake.go("/api/dev/mode", { action: "wake" });
     reload();
   }
 
   const activeResult = lastTarget === "wake" ? wake.result : (mode.result ?? wake.result);
   const okText =
     lastTarget === "wake"
-      ? boot.sent
-        ? "Wake packet sent (will sign in after boot)"
-        : "Wake packet sent"
+      ? "Wake packet sent"
       : lastTarget
         ? `Switched to ${lastTarget === "work" ? "Work" : "Performance"}`
         : undefined;
@@ -153,12 +125,9 @@ export function DevControl({ state, reload }: DevControlProps) {
   return (
     <div>
       {offline ? (
-        <>
-          <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
-            {wake.busy ? "Waking Dev…" : "Wake Dev"}
-          </Button>
-          <SignInCheckbox label="Sign in after boot" checked={boot.checked} disabled={wake.busy} onChange={boot.setChecked} />
-        </>
+        <Button tone="primary" className="h-10 w-full" disabled={wake.busy} onClick={sendWake}>
+          {wake.busy ? "Waking Dev…" : "Wake Dev"}
+        </Button>
       ) : (
         <Segmented
           id="dev-pill"
@@ -221,7 +190,7 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
   );
 }
 
-type PowerFooterProps = { host: "minidev" | "dev"; plugConfigured?: boolean; reload: () => void };
+type PowerFooterProps = { host: "minidev" | "dev"; screen?: ScreenState | null; plugConfigured?: boolean; reload: () => void };
 
 function shutdownConfirmText(host: PowerFooterProps["host"], plugConfigured: boolean): string {
   if (host === "dev") return "Shut down Dev in 5 s? Open apps close without saving. Wake it again with Wake Dev.";
@@ -231,37 +200,39 @@ function shutdownConfirmText(host: PowerFooterProps["host"], plugConfigured: boo
 }
 
 // Clean shutdown, plus a smart-plug hard reboot for when MiniDev is frozen.
-function PowerFooter({ host, plugConfigured = false, reload }: PowerFooterProps) {
+function PowerFooter({ host, screen, plugConfigured = false, reload }: PowerFooterProps) {
   const [confirm, setConfirm] = useState<"cycle" | "shutdown" | null>(null);
   const [sent, setSent] = useState(false);
-  const [cycleSignedIn, setCycleSignedIn] = useState(false);
-  const [shutdownSignedIn, setShutdownSignedIn] = useState(false);
+  const [lastScreenAction, setLastScreenAction] = useState<"lock" | "unlock" | null>(null);
+  const [screenOverride, setScreenOverride] = useState<{ from: ScreenState | null | undefined; to: ScreenState } | null>(null);
   const plug = useRun();
   const shutdown = useRun();
-  const boot = useBootSignIn();
+  const screenAct = useRun();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const busy = plug.busy || shutdown.busy;
+  const busy = plug.busy || shutdown.busy || screenAct.busy;
+  const effectiveScreen = screenOverride && screenOverride.from === screen ? screenOverride.to : screen;
+  const isUnlocked = effectiveScreen === "unlocked";
+  const isStarting = effectiveScreen === "starting";
+
+  async function toggleScreen() {
+    const action = isUnlocked ? "lock" : "unlock";
+    setLastScreenAction(action);
+    const res = await screenAct.go("/api/screen", { host, action });
+    if (res.ok) setScreenOverride({ from: screen, to: action === "lock" ? "locked" : "unlocked" });
+    reload();
+  }
 
   async function cycle() {
-    const wantSignIn = boot.checked;
-    const result = await plug.go("/api/minidev/plug", { action: "cycle", signIn: wantSignIn });
-    if (result.ok) {
-      boot.reset();
-      setCycleSignedIn(wantSignIn);
-    }
+    await plug.go("/api/minidev/plug", { action: "cycle" });
     setConfirm((v) => (v === "cycle" ? null : v));
   }
 
   async function shutDown() {
-    const wantSignIn = host === "minidev" && boot.checked;
-    const body = host === "minidev" ? { host, signIn: wantSignIn } : { host };
-    const result = await shutdown.go("/api/shutdown", body);
+    const result = await shutdown.go("/api/shutdown", { host });
     setConfirm((v) => (v === "shutdown" ? null : v));
     if (!result.ok) return;
-    boot.reset();
-    setShutdownSignedIn(wantSignIn);
     setSent(true);
     clearTimeout(timer.current);
     // Re-enable the buttons in case this tab outlives the reboot or the shutdown is aborted.
@@ -280,6 +251,9 @@ function PowerFooter({ host, plugConfigured = false, reload }: PowerFooterProps)
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Power</span>
         <div className="flex items-center gap-2">
+          <Button tone={effectiveScreen === "locked" ? "primary" : "ghost"} className="h-8 px-3 text-xs" disabled={busy || sent || isStarting} onClick={toggleScreen}>
+            {screenAct.busy ? (lastScreenAction === "lock" ? "Locking…" : "Logging in…") : isStarting ? "Starting…" : isUnlocked ? "Lock device" : "Log in"}
+          </Button>
           {host === "minidev" && plugConfigured && (
             <Button tone="ghost" className="h-8 px-3 text-xs text-warn hover:text-warn" disabled={busy || sent} onClick={() => setConfirm((v) => (v === "cycle" ? null : "cycle"))}>
               {plug.busy ? "Cycling…" : "Power-Cycle"}
@@ -290,7 +264,6 @@ function PowerFooter({ host, plugConfigured = false, reload }: PowerFooterProps)
           </Button>
         </div>
       </div>
-      {host === "minidev" && <SignInCheckbox label="Sign in after boot" checked={boot.checked} disabled={busy || sent} onChange={boot.setChecked} />}
       <ModeConfirm
         text={confirm === "cycle" ? "Cut MiniDev power for 5 s and reboot via smart plug?" : null}
         busy={plug.busy}
@@ -308,11 +281,9 @@ function PowerFooter({ host, plugConfigured = false, reload }: PowerFooterProps)
         onConfirm={shutDown}
         onCancel={() => setConfirm(null)}
       />
-      <StatusFeedback
-        result={shutdown.result}
-        okText={host === "dev" ? "Shutting down Dev in 5 s" : shutdownSignedIn ? "Shutting down MiniDev in 5 s (will sign in on next boot)" : "Shutting down MiniDev in 5 s"}
-      />
-      <StatusFeedback result={plug.result} okText={cycleSignedIn ? "Smart plug cycle sent (will sign in after reboot)" : "Smart plug cycle sent"} />
+      <StatusFeedback result={shutdown.result} okText={host === "dev" ? "Shutting down Dev in 5 s" : "Shutting down MiniDev in 5 s"} />
+      <StatusFeedback result={plug.result} okText="Smart plug cycle sent" />
+      <StatusFeedback result={screenAct.result} okText={lastScreenAction === "lock" ? "Device locked" : "Logged in"} />
     </div>
   );
 }
@@ -344,7 +315,7 @@ export function OverviewView({ data, reload }: ViewProps) {
           <p className="mt-4 text-sm text-muted">{data ? "Host metrics unavailable." : "Loading metrics…"}</p>
         )}
         <div className="mt-auto">
-          <PowerFooter host="minidev" plugConfigured={data?.minidevPlugConfigured ?? false} reload={reload} />
+          <PowerFooter host="minidev" screen={h?.screen} plugConfigured={data?.minidevPlugConfigured ?? false} reload={reload} />
         </div>
       </Card>
 
@@ -364,7 +335,7 @@ export function OverviewView({ data, reload }: ViewProps) {
         ) : null}
         {dev && dev !== "offline" ? (
           <div className="mt-auto">
-            <PowerFooter host="dev" reload={reload} />
+            <PowerFooter host="dev" screen={dh?.screen} reload={reload} />
           </div>
         ) : null}
       </Card>
