@@ -53,6 +53,8 @@
 
 ## Control Center UI (Tandem)
 
+<img src="assets/tandem-pc-name.png" width="472" alt="Select the MiniDev name to open its controls. The padlock shows the current screen state.">
+
 - **Routes**: signed out, `/` shows the sign-in page and `/tandem` redirects (307) to `/`. Signed in, `/` redirects to `/tandem`. `/?classic=1` keeps the old dashboard as a typed-URL fallback, also when `/tandem` answers `503` with `Tandem is unavailable.`
 - **Delivery**: `GET /tandem` builds the page per request from `control-center/tandem/` (`shell.html`, `utilities.js`, `computers.js`) with a nonce CSP and `Cache-Control: private, no-store`. Frames are limited to the MiniDev bridge (`:3050`).
 - **Polling**: `/api/overview` every 15 s while the page is visible, plus on tab return, back/forward restore, and reconnect. A `401` sends you back to sign-in. Open container logs in Services poll every 4 s.
