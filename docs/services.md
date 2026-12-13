@@ -56,6 +56,7 @@
 - **Routes**: signed out, `/` shows the sign-in page and `/tandem` redirects (307) to `/`. Signed in, `/` redirects to `/tandem`. `/?classic=1` keeps the old dashboard as a typed-URL fallback, also when `/tandem` answers `503` with `Tandem is unavailable.`
 - **Delivery**: `GET /tandem` builds the page per request from `control-center/tandem/` (`shell.html`, `utilities.js`, `computers.js`) with a nonce CSP and `Cache-Control: private, no-store`. Frames are limited to the MiniDev bridge (`:3050`).
 - **Polling**: `/api/overview` every 15 s while the page is visible, plus on tab return, back/forward restore, and reconnect. A `401` sends you back to sign-in. Open container logs in Services poll every 4 s.
+- **Screen controls** show a green open padlock for an unlocked screen and a blue closed padlock for a locked screen. A tap shows progress in place. The padlock changes when `/api/screen` confirms the Windows state. Tandem discards older overview replies so they cannot undo the update.
 - **Per-device layout and Home**: `Burrow.app` sets `window.burrowDevice = 'mac'`, the iOS app sets `phone` or `tablet`, and a browser falls back to its viewport and pointer. The Home view (Tandem, MiniDev, or Dev) and **End stream when I leave** are stored per browser or app (`localStorage`), not synced.
 
 ## Stream State & End Stream

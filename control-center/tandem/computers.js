@@ -5,6 +5,7 @@ const {sin,cos,PI,abs,round,floor}=Math,TAU=2*PI
 const html=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const iconMark=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="#4f9fe8" fill-rule="evenodd" d="M70 100.4L348.4 28.1C382.6 19.2 416 45 416 80.3L416 161.3C416 177.3 408.9 192.4 396.7 202.7L389.3 208.9C385.3 212.3 387.5 218.9 392.8 219.2C423.7 220.8 448 246.5 448 277.5L448 351.8C448 379.1 429.5 403 403.1 409.8L74 495.4C68.9 496.7 64 492.9 64 487.7L64 108.2C64 104.5 66.5 101.4 70 100.4ZM163 160.3L295 125.9C307.6 122.7 320 132.2 320 145.3L320 170C320 179.1 313.8 187 305 189.3L165 225.7C162.5 226.4 160 224.5 160 221.9L160 164.1C160 162.3 161.2 160.7 163 160.3ZM163 322.3L327 279.6C339.6 276.3 352 285.9 352 299L352 323.7C352 332.8 345.8 340.7 337 343L165 387.7C162.5 388.4 160 386.5 160 383.9L160 326.1C160 324.3 161.2 322.7 163 322.3Z"/></svg>`.replace('<svg ','<svg class="brand" aria-hidden="true" ')
 const symbols={
+trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
 fold:'M3 8 12 3 21 8 12 13Z M3 12 12 17 21 12 M3 16 12 21 21 16',
 home:'M3 10 12 3l9 7v10h-6v-7H9v7H3Z',
 stack:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
@@ -70,10 +71,10 @@ function derive(d,i){
  h.desc=[Number.isFinite(m.ram?.total)?gb(m.ram.total)+(i?' Windows':' WSL'):'',Number.isFinite(m.diskC?.total)?gb(m.diskC.total)+' total':'',g?String(g.name||'').replace(/^NVIDIA (GeForce )?/,''):'No GPU reading',g&&Number.isFinite(g.vram_total_mib)?gb(g.vram_total_mib*2**20)+' total':'']
  return h
 }
-function fresh(id){return {id,local:{},data:null,hosts:[blank(0),blank(1)],power:[null,null],unconfirmed:[null,null],writing:[null,null,null],ops:0,sel:0,metric:0,page:0,sub:null,history:[],t:0,epoch:0,values:[],last:0,visible:true,spin:0,tilt:-.22,roll:0,velocity:0,weights:[1,0,0,0],mouse:[0,0],lean:[0,0],slide:0,flip:0,connected:true,link:null,drag:null,freeze:null}}
+function fresh(id){return {id,local:{},data:null,hosts:[blank(0),blank(1)],power:[null,null],unconfirmed:[null,null],writing:[null,null,null],screenBusy:[null,null],ops:0,sel:0,metric:0,page:0,sub:null,history:[],t:0,epoch:0,values:[],last:0,visible:true,spin:0,tilt:-.22,roll:0,velocity:0,weights:[1,0,0,0],mouse:[0,0],lean:[0,0],slide:0,flip:0,connected:true,link:null,drag:null,freeze:null}}
 const dot=h=>`<i class="dot ${!h.up?'off':h.live?'live':''}"></i>`
-const status=h=>h.power?(h.power==='power'?'Shutting down':'Restarting'):!h.known?(h.lost?'Unreachable':'Checking'):!h.up?'Offline':h.live?'Streaming':h.starting?'Starting':h.locked?'Locked':'Online'
-const stateLabel=h=>`<span class="place">${dot(h)}${status(h)}${h.up&&h.locked&&h.live?' · Locked':''}${h.private?' · Private':''}</span>`
+const status=h=>h.power?(h.power==='power'?'Shutting down':'Restarting'):!h.known?(h.lost?'Unreachable':'Checking'):!h.up?'Offline':h.live?'Streaming':h.starting?'Starting':h.locked?'Locked':h.locked===false?'Unlocked':'Online'
+const stateLabel=(h,busy)=>`<span class="place">${dot(h)}${busy?(busy==='lock'?'Locking…':'Unlocking…'):status(h)}${!busy&&h.up&&h.locked&&h.live?' · Locked':''}${h.private?' · Private':''}</span>`
 const title=(n,a='')=>`<div class="titleRow between" data-slot><h1>${n}</h1>${a}</div>`
 const row=(name,sub,tools)=>`<div class="line" data-slot><div class="stacked"><strong>${name}</strong><small>${sub}</small></div><div class="actions">${tools}</div></div>`
 function fit(c){
@@ -933,9 +934,27 @@ async function bridgeTargets(){
 // Pending text in place. Polls never re-render while a call runs, so the text stays until the answer.
 function pending(s,button,text){
  s.ops++
- const markup=button?.innerHTML
- if(button){button.style.minWidth=button.offsetWidth+'px';button.disabled=true;if(text)button.textContent=text}
- return ()=>{s.ops--;if(button?.isConnected){button.disabled=false;button.style.minWidth='';if(text)button.innerHTML=markup}}
+ const markup=button?.innerHTML,aria=button?.getAttribute('aria-label')
+ if(button){
+  if(text)button.setAttribute('aria-label',text)
+  button.disabled=true
+  button.setAttribute('aria-busy','true')
+  if(text)feedbackLabel(button,text)
+ }
+ return ()=>{
+  s.ops--
+  if(!button?.isConnected)return
+  button.disabled=false
+  button.removeAttribute('aria-busy')
+  if(aria!=null)button.setAttribute('aria-label',aria)
+  else button.removeAttribute('aria-label')
+  button.innerHTML=markup
+ }
+}
+function feedbackLabel(button,text){
+ const label=one('.switchLabel',button)
+ if(label)label.textContent=text
+ else if(button.classList.contains('pending')||!button.matches('.icon,.hardware'))button.textContent=text
 }
 // Errors sit under the control that failed and survive re-renders until they expire.
 function notice(s,code,text,ok=false){
@@ -949,16 +968,32 @@ function showNotice(s){
  if(!n)return
  if(Date.now()>n.until){s.notice=null;return}
  const el=many('[data-do],[data-hold]',root).find(x=>(x.dataset.do??x.dataset.hold)===n.code)
+  ||(n.code?.startsWith('lock/')?one('[data-unit="'+n.code.split('/')[1]+'"] [data-screen-control]',root):null)
  const box=el?.closest('.pcKeys,.settingLine,.play,.actions,.sleep,.mode,.plate,.between,.lensbar')||el
  box?.insertAdjacentHTML('afterend',n.ok?`<p class="effect burrowNotice" role="status">${html(n.text)}</p>`:`<p class="formerror burrowNotice" role="alert">${html(n.text)}</p>`)
 }
-async function call(s,button,url,body,text,refresh=true){
+// An overview that started before a confirmed change cannot describe its result.
+let revision=0
+function committed(s,i,patch){
+ revision++
+ Object.assign(s.hosts[i],patch)
+ if(patch.mode!=null){
+  const source=i?s.data?.dev:s.data?.minidevMode
+  if(source)source.state=patch.mode?'performance':'work'
+ }
+ if(s.watch)patchViewer(s)
+ else if(settledUI(s))render(s)
+ else s.dirty=true
+}
+async function call(s,button,url,body,text,patch){
  const code=button?.dataset.do??button?.dataset.hold
+ if(s.notice?.code===code){s.notice=null;showNotice(s)}
  const done=pending(s,button,text)
  const r=await post(url,body)
  done()
  if(!r.ok)notice(s,code,r.error)
- if(refresh)await refreshOverview(s)
+ else if(patch)committed(s,Number(code.split('/')[1]),patch)
+ if(patch!==false)refreshOverview(s)
  return r
 }
 const offText=(s,i)=>{
@@ -995,6 +1030,7 @@ function refreshOverview(s){
  return polling
 }
 async function loadOverview(s){
+ const started=revision
  let d=null,failed=false
  try{
   const res=await fetch('/api/overview',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout?.(30000)})
@@ -1003,6 +1039,7 @@ async function loadOverview(s){
   d=await res.json()
   if(!d||typeof d!=='object')throw new Error('Bad reply')
  }catch(e){failed=true;s.problem=e instanceof Error?e.message:'Load failed'}
+ if(started!==revision){pollAgain=true;return}
  if(failed){
   s.fails=(s.fails||0)+1
   // One miss keeps the last state. Two in a row: no data at all, never stale numbers.
@@ -1472,17 +1509,72 @@ function drawHistory(c,q,i,t,enter,ink,id){
 
 symbols.exit='M10 4H4v16h6M8 12h13m-5-5 5 5-5 5'
 
+// The padlock shows the current state. The verb names the next action.
+function screenControl(s,i,compact){
+ const h=s.hosts[i],busy=s.screenBusy[i]
+ if(!h.up)return ''
+ if(!busy&&(h.starting||h.locked==null)){
+  if(compact)return ''
+  if(h.starting)return '<span class="screenUnknown">Screen starting…</span>'
+  return '<span class="screenUnknown">Status unknown</span><span class="inlineTools">'+
+   b('lock/'+i+'/unlock','Unlock','','lockAction')+b('lock/'+i+'/lock','Lock','','lockAction')+'</span>'
+ }
+ const locked=busy?busy==='unlock':h.locked
+ const verb=locked?'Unlock':'Lock'
+ const state=busy?verb.toLowerCase()+'ing':locked?'locked':'unlocked'
+ const label=pc[i]+' screen '+state+(busy?'':'. '+verb)
+ const glyph=`<span class="screenGlyph" aria-hidden="true"><svg viewBox="0 0 28 28">
+ <path class="shackle" d="M8 14V9a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+ <rect x="4" y="12" width="19" height="14" rx="4" fill="currentColor"/>
+ <path d="M13.5 18v3" stroke="#12202d" stroke-width="2.6" stroke-linecap="round"/></svg></span>`
+ const body=compact?glyph:glyph+`<span class="screenText">Screen <strong>${state}${busy?'…':''}</strong></span><span class="screenVerb">${busy?'':verb}</span>`
+ return b('lock/'+i+'/'+verb.toLowerCase(),body,'',compact?'screenKey compactKey':'screenKey fullKey',
+  `data-screen="${locked?'locked':'unlocked'}" aria-label="${label}" title="${label}" ${busy?'disabled aria-busy="true"':''}`)
+}
+function syncScreen(s,i,accepted=false){
+ const unit=one('[data-unit="'+i+'"]',root)
+ if(!unit)return
+ const group=one('[data-screen-control]',unit)
+ if(group){
+  group.classList.toggle('accepted',accepted)
+  group.innerHTML=screenControl(s,i,group.classList.contains('compactControl'))
+ }
+ const place=one('.identify .place,.focustop .place',unit)
+ if(place)place.outerHTML=stateLabel(s.hosts[i],s.screenBusy[i])
+}
+async function setScreen(s,i,action){
+ const code='lock/'+i+'/'+action
+ const focused=document.activeElement?.dataset.do===code
+ s.screenBusy[i]=action
+ s.ops++
+ s.notice=null
+ showNotice(s)
+ syncScreen(s,i)
+ const result=await post('/api/screen',{host:hostKey[i],action})
+ s.ops--
+ s.screenBusy[i]=null
+ // boot-signin.sh reports success only after checking the actual screen.
+ revision++
+ const h=s.hosts[i]
+ if(result.ok){h.locked=action==='lock';h.starting=false}
+ else if(result.lost)h.locked=null
+ syncScreen(s,i,result.ok)
+ if(!result.ok)notice(s,code,result.error||'Check the screen state and try again.')
+ if(focused&&document.activeElement===document.body)
+  one('[data-unit="'+i+'"] [data-screen-control] button:not(:disabled)')?.focus({preventScroll:true})
+ refreshOverview(s)
+}
 function nameplate(s,i){
  const h=s.hosts[i]
- return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span><small>${cases[i]}</small>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h)}${h.up&&h.locked!=null?ib('lock/'+i+'/'+(h.locked?'unlock':'lock'),h.locked?'lock':'unlock',h.locked?'Log in to '+pc[i]:'Lock '+pc[i],h.locked?'locked':'quiet'):''}</div></div>`
+ return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span><small>${cases[i]}</small>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h,s.screenBusy[i])}<span class="compactControl" data-screen-control aria-live="polite">${screenControl(s,i,true)}</span></div></div>`
 }
 function automatic(s,i,short=false){
  const m=s.hosts[i]
- return b('auto/'+i,`<span class="lever"></span>${short?'Auto-login once':m.auto?'Armed':'Off'}`,'','auto',`${press(m.auto)} aria-label="${pc[i]} auto-login on next boot only" ${m.autoKnown?'':'disabled'}`)
+ return b('auto/'+i,`<span class="lever"></span><span class="switchLabel">${short?'Auto-login once':m.auto?'Armed':'Off'}</span>`,'','auto',`${press(m.auto)} aria-label="${pc[i]} auto-login on next boot only" ${m.autoKnown?'':'disabled'}`)
 }
 function streamControl(s,i){
  const m=s.hosts[i]
- return b('play/'+i,m.live?'View':'Stream','start','mainact',!m.up||m.mode?'disabled':'aria-label="'+(m.live?'View':'Start')+' '+pc[i]+' web stream"')+(m.live?ib('end/'+i,'stop','End '+pc[i]+' stream','risk'):'')
+ return b('play/'+i,m.live?'View':window.burrowDevice==='mac'?'Web stream':'Stream','start','mainact',!m.up||m.mode?'disabled':'aria-label="'+(m.live?'View':'Start')+' '+pc[i]+' web stream"')+(m.live?ib('end/'+i,'stop','End '+pc[i]+' stream','risk'):'')
 }
 function play(s,i){
  const m=s.hosts[i]
@@ -1495,7 +1587,7 @@ function unit(s,i){
  return `<section data-unit="${i}" class="unit ${detail?'detail':''} ${h.up?'':'isoff'}">${nameplate(s,i)}${rocker(s,i)}<div class="pairbody">${model(s,i)}${history}</div>${play(s,i)}</section>`
 }
 function switcher(s){
- return `<div class="focustop">${b('pair','Tandem','left','quiet return')}<div class="group computers">${pc.map((name,k)=>b('focus/'+k,dot(s.hosts[k])+name,'','',press(k===s.sel))).join('')}</div>${stateLabel(s.hosts[s.sel])}</div>`
+ return `<div class="focustop">${b('pair','Tandem','left','quiet return')}<div class="group computers">${pc.map((name,k)=>b('focus/'+k,dot(s.hosts[k])+name,'','',press(k===s.sel))).join('')}</div>${stateLabel(s.hosts[s.sel],s.screenBusy[s.sel])}</div>`
 }
 
 function focusTab(s,section){
@@ -1519,12 +1611,12 @@ document.addEventListener('keydown',e=>{
  one('[data-do="pane/'+(e.key==='Home'?0:e.key==='End'?1:+!studies[0].streamPane)+'"]').click()
 })
 function settingSwitch(code,text,enabled,disabled=false,attrs=''){
- return b(code,`<span>${text}</span><span class="lever" aria-hidden="true"></span>`,'','settingSwitch',`${attrs||'role="switch" aria-checked="'+!!enabled+'"'} ${disabled?'disabled':''}`)
+ return b(code,`<span class="switchLabel">${text}</span><span class="lever" aria-hidden="true"></span>`,'','settingSwitch',`${attrs||'role="switch" aria-checked="'+!!enabled+'"'} ${disabled?'disabled':''}`)
 }
 function powerKey(op,i,label){
- const cycle=op!=='power',p=studies[0].power[i],busy=p?.via===op
- const button=hold(op,i,label,'powerKey '+(cycle?'restartKey':'shutdownKey'))
- return button.replace(svg('on'),svg(cycle?'replay':'on')).replace('</button>',`<span>${busy?offText(studies[0],i):label}</span></button>`)
+ const p=studies[0].power[i],busy=p?.via===op
+ const button=hold(op,i,label,'powerKey '+(op==='reboot'?'restartKey':op==='cycle'?'shutdownKey cutKey':'shutdownKey'))
+ return button.replace(svg('on'),svg(op==='reboot'?'replay':op==='cycle'?'patch':'on')).replace('</button>',`<span>${busy?offText(studies[0],i):label}</span></button>`)
 }
 function systemSettings(s){
  const i=s.sel,h=s.hosts[i],waiting=s.power[i]
@@ -1535,10 +1627,8 @@ function systemSettings(s){
  const powerArea=`<div class="powerZone"><div class="settingLine"><h3>Power</h3><small>${Date.now()-(s.unconfirmed[i]?.at??-1e9)<15*60e3?`Could not confirm the ${s.unconfirmed[i].op==='power'?'shutdown':'restart'}`:waiting||!h.up?'':'Hold 1.2 s · save your work first'}</small></div><div class="pcKeys">${power}${h.up?powerKey('power',i,'Shut down'):''}</div>${plug}</div>`
  const auto=settingSwitch('auto/'+i,'Auto-login on next boot',h.auto,!h.autoKnown,press(h.auto))
  if(!h.up)return `<div class="sleepState"><h3>${offText(s,i)}</h3><p>${!h.autoKnown?'':h.auto?'Auto-login is set for the next boot.':'The next boot will stop at the lock screen.'}</p></div>${h.known?`<div class="pcAccess">${auto}</div>`:''}${powerArea}`
- const lockKey=(a,label,pic)=>b('lock/'+i+'/'+a,label,pic,'lockAction',h.starting?'disabled':'')
- const lock=h.locked==null?`<span class="inlineTools">${lockKey('unlock','Log in','unlock')}${lockKey('lock','Lock','lock')}</span>`:h.locked?lockKey('unlock','Log in','unlock'):lockKey('lock','Lock','lock')
  return `<div class="pcMode"><div class="settingLine"><h3>Mode</h3></div>${rocker(s,i)}<p class="effect" aria-live="polite" data-effect="${services}">${h.mode?services+' paused':''}</p></div>
- <div class="pcAccess"><div class="settingLine"><span>Screen ${h.starting?'starting':h.locked==null?'status unknown':h.locked?'locked':'unlocked'}</span>${lock}</div>
+ <div class="pcAccess"><div class="settingLine screenLine" data-screen-control aria-live="polite">${screenControl(s,i,false)}</div>
  ${auto}</div>
  ${powerArea}`
 }
@@ -1552,7 +1642,7 @@ function streamSettings(s){
  return `<div class="pcMode"><div class="pcKeys playerKeys">${start}${end}${moon}</div><p class="effect">${message}</p></div>
  <div class="pcAccess">${settingSwitch('private/'+i,'Private mode',h.private,!h.up)}
  ${platform?'':settingSwitch('leave/'+i,'End stream when I leave',h.leave)}</div>
- <div class="serviceZone"><div class="settingLine"><div>Apollo <small>${state}</small></div><div class="inlineTools">${i?b('apollo/1',h.apollo?'Stop':'Start','','quiet',disabled||h.live?'disabled':''):''}${b('link/Apollo','Settings','out','quiet',disabled?'disabled':'')}</div></div>
+ <div class="serviceZone"><div class="settingLine"><div>Apollo <small>${state}</small></div><div class="inlineTools">${i?b('apollo/1',h.apollo?'Stop':'Start','',h.apollo?'quiet stopAction':'quiet',disabled||h.live?'disabled':''):''}${b('link/Apollo','Settings','out','quiet',disabled?'disabled':'')}</div></div>
  <div class="settingLine">Bridge${b('link/Bridge','Open','out','quiet',disabled?'disabled':'')}</div></div>`
 }
 
@@ -1617,10 +1707,12 @@ function inspect(s,k){
 let armedControl
 function disarmControl(){
  if(!armedControl)return
- const {button,markup,tooltip,width,timer}=armedControl
+ const {button,markup,tooltip,width,timer,aria}=armedControl
  clearTimeout(timer)
  button.innerHTML=markup
  button.title=tooltip
+ if(aria!=null)button.setAttribute('aria-label',aria)
+ else button.removeAttribute('aria-label')
  button.style.width=width
  button.classList.remove('pending')
  const effect=button.closest('.pcMode')?.querySelector('[data-effect]')
@@ -1629,14 +1721,15 @@ function disarmControl(){
 }
 function armControl(button,label,reason){
  if(!button)return false
- const markup=button.innerHTML,tooltip=button.title,width=button.style.width
+ const markup=button.innerHTML,tooltip=button.title,width=button.style.width,aria=button.getAttribute('aria-label')
  button.style.width=button.getBoundingClientRect().width+'px'
  button.classList.add('pending')
  button.title=reason
+ button.setAttribute('aria-label',label+' '+reason)
  const effect=button.closest('.pcMode')?.querySelector('[data-effect]')
  if(effect)effect.textContent=reason
- button.textContent=label
- armedControl={button,markup,tooltip,width,timer:setTimeout(disarmControl,4000)}
+ feedbackLabel(button,label)
+ armedControl={button,markup,tooltip,width,aria,timer:setTimeout(disarmControl,4000)}
  return false
 }
 document.addEventListener('keydown',e=>{
@@ -1664,9 +1757,10 @@ async function startStream(s,i,button){
  const t=r.ok?await bridgeTargets():null
  if(t&&!t.ok)r=t
  done()
- if(!r.ok){notice(s,code,r.error);return refreshOverview(s)}
+ if(!r.ok){notice(s,code,r.error);refreshOverview(s);return}
  // The user moved on during the start: the stream runs, but it does not pull them back.
- if(!button.isConnected||s.page||s.sub||s.watch)return refreshOverview(s)
+ if(!live){revision++;s.hosts[i].live=true;s.hosts[i].apollo=true}
+ if(!button.isConnected||s.page||s.sub||s.watch){s.dirty=true;refreshOverview(s);return}
  s.resumeScroll=s.sc.scrollTop
  s.detailMode=false;s.part=0;s.sub=null;s.history=[]
  s.watch={pc:i,target:t.targets.find(x=>x?.host===hostKey[i])||null};s.sel=i
@@ -1676,14 +1770,26 @@ async function startStream(s,i,button){
 }
 async function endStream(s,i,button){
  const r=await call(s,button,'/api/stream/end',{host:hostKey[i]},'Ending…',false)
- if(r.ok&&s.watch?.pc===i){s.watch=null;resume(s)}
+ if(r.ok){
+  revision++
+  s.hosts[i].live=false
+  if(s.watch?.pc===i){s.watch=null;resume(s)}
+  else if(settledUI(s))render(s)
+  else s.dirty=true
+ }
  refreshOverview(s)
 }
 async function powerAction(s,i,op,button){
  const r=await call(s,button,op==='cycle'?'/api/minidev/plug':op==='power'?'/api/shutdown':'/api/restart',op==='cycle'?{action:'cycle'}:{host:hostKey[i]},null,false)
  // MiniDev can drop the connection before it answers. That reply is unknown, not failed: show it, lock the
  // power keys until the host is seen again, and never send it twice.
- if(r.ok||r.lost){s.power[i]={op:op==='power'?'power':'reboot',via:op,at:Date.now(),down:false,uncertain:!r.ok};s.unconfirmed[i]=null}
+ if(r.ok||r.lost){
+  revision++
+  s.power[i]={op:op==='power'?'power':'reboot',via:op,at:Date.now(),down:false,uncertain:!r.ok}
+  s.unconfirmed[i]=null
+  if(settledUI(s))render(s)
+  else s.dirty=true
+ }
  refreshOverview(s)
 }
 // Write lanes: 0 MiniDev, 1 Dev, 2 the smart plug (an emergency cut must not wait behind a stuck MiniDev call).
@@ -1726,8 +1832,8 @@ function act(s,code,button){
  case 'auto':
   if(!h?.autoKnown)return
   // One-time auto-login is off by default; arming it needs a second tap on the warning.
-  if(!h.auto&&!confirmed)return armControl(button,'Unlock next boot?','The next '+pc[i]+' boot skips the lock screen once. Tap again to arm.')
-  s.sel=i;return call(s,button,'/api/auto-login',{host,enabled:!h.auto},h.auto?'Turning off…':'Arming…')
+  if(!h.auto&&!confirmed)return armControl(button,button.matches('.auto')?'Skip lock?':'Unlock next boot?','The next '+pc[i]+' boot skips the lock screen once. Tap again to arm.')
+  s.sel=i;return call(s,button,'/api/auto-login',{host,enabled:!h.auto},h.auto?'Turning off…':'Arming…',{auto:!h.auto})
  case 'reboot':case 'power':
   if(!h?.up||s.power[i])return
   return powerAction(s,i,op,button)
@@ -1750,15 +1856,15 @@ function act(s,code,button){
  case 'handle':s.sel=0;s.parts[0].handle=!s.parts[0].handle;break
  case 'lock':
   // The button carries its own intent, so a press on a stale label never flips into the opposite action.
-  if(!h?.up||h.starting||!['lock','unlock'].includes(extra))return
-  s.sel=i;return call(s,button,'/api/screen',{host,action:extra},extra==='lock'?'Locking…':'Logging in…')
+  if(!h?.up||h.starting||s.screenBusy[i]||!['lock','unlock'].includes(extra))return
+  s.sel=i;return setScreen(s,i,extra)
  case 'wake':
   if(i!==1||!h.known||h.up||s.power[1])return
   s.sel=i;return call(s,button,'/api/dev/mode',{action:'wake'},'Waking…').then(r=>{if(r.ok&&!s.hosts[1].up)notice(s,code,'Wake sent. Dev takes about a minute to boot.',true);return r})
  case 'mode':
   if(!h?.up||h.mode===j||s.power[i])return
   if(!confirmed)return armControl(button,j?'Confirm?':'Resume?',j?(i?'Pause WSL and Apollo':'Pause Docker, Coolify and Apollo'):'Resume Work mode')
-  s.sel=i;return call(s,button,i?'/api/dev/mode':'/api/minidev/mode',{action:j?'performance':'work'},'Switching…')
+  s.sel=i;return call(s,button,i?'/api/dev/mode':'/api/minidev/mode',{action:j?'performance':'work'},'Switching…',{mode:j})
  case 'metric':case 'shut':
   if(!h.up)return
   s.sel=i
@@ -1780,7 +1886,7 @@ function act(s,code,button){
  case 'private':
   if(!h?.up)return
   if(!h.private&&!confirmed)return armControl(button,'Blank screens?','Turns off the '+pc[i]+' monitors and local keyboard and mouse.')
-  return call(s,button,'/api/private',{host,action:h.private?'off':'on'},'Switching…')
+  return call(s,button,'/api/private',{host,action:h.private?'off':'on'},'Switching…',{private:!h.private})
  case 'leave':
   h.leave=!h.leave;store.set(leaveKey(i),h.leave?'1':'0')
   // Never re-render a mounted stream.
@@ -1788,7 +1894,7 @@ function act(s,code,button){
   break
  case 'apollo':
   if(i!==1||!h.up||h.mode||h.live)return
-  return call(s,button,'/api/dev/apollo',{action:h.apollo?'stop':'start'},h.apollo?'Stopping…':'Starting…')
+  return call(s,button,'/api/dev/apollo',{action:h.apollo?'stop':'start'},h.apollo?'Stopping…':'Starting…',{apollo:!h.apollo})
  default:return
  }
  render(s)
@@ -1940,7 +2046,7 @@ root.addEventListener('click',e=>{
  const bounds=source?.getBoundingClientRect()
  act(s,code,button)
  const a=studies[active]
- if(!button.isConnected&&e.detail===0){
+ if(!button.isConnected&&e.detail===0&&op!=='lock'){
   let target=many('[data-do]').find(v=>v.dataset.do===code)||one('.back button,.viewer button,.plot button,.model')
   target?.focus({preventScroll:true})
  }

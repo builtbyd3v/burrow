@@ -1061,4 +1061,61 @@ input,textarea{font-size:16px}
 .pcSettings .plugLine small.risk{color:#ff9792}
 .plugKeys .inline{display:none!important}
 .device.d0{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);--safe:env(safe-area-inset-bottom,0px)}
+/* PC controls share the same screen symbol and busy state at every size. */
+.compactControl:empty{display:none}
+.screenKey{--tone:#83c2ff;padding:0;color:var(--tone);gap:11px;min-height:44px}
+.screenKey[data-screen=unlocked]{--tone:#77dbaa}
+.screenGlyph{display:grid;place-items:center;width:38px;height:38px;flex:none;position:relative;border-radius:12px;color:var(--tone);background:color-mix(in srgb,currentColor 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 17%,transparent)}
+.screenGlyph svg{width:23px;height:23px;overflow:visible}
+.screenKey[data-screen=unlocked] .shackle{transform:translate(10px,-1px) rotate(-17deg);transform-origin:8px 14px}
+.compactKey,.compactKey:hover:not(:disabled){background:none;width:44px}
+.compactKey:hover:not(:disabled) .screenGlyph{filter:brightness(1.25)}
+.compactControl{display:flex;flex:none}
+.plate .identify{gap:7px}
+.pcSettings .fullKey{background:none;border-radius:12px;width:100%;min-height:54px;text-align:left;font-weight:470;font-size:16px}
+.screenText{flex:1;color:var(--fg)}
+.screenText strong{font-weight:600;color:var(--tone)}
+.screenVerb{display:grid;place-items:center;min-width:82px;min-height:40px;border-radius:11px;background:#ffffff10;box-shadow:inset 0 0 0 1px #ffffff0b;font-size:15px;font-weight:590;color:var(--fg)}
+.pcSettings .fullKey:hover:not(:disabled){background:none}
+.fullKey:hover:not(:disabled) .screenVerb{background:var(--hover)}
+.screenUnknown{color:var(--mute);font-size:14px}
+.screenLine:has(.screenUnknown){flex-wrap:wrap}
+.pcSettings .screenLine .lockAction{min-height:44px;padding-inline:12px}
+button[aria-busy=true]:disabled{opacity:1;cursor:progress}
+.screenKey[aria-busy=true]{--tone:#a5cffa}
+.screenKey[aria-busy=true] .screenGlyph::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid transparent;border-top-color:currentColor;border-right-color:currentColor}
+.screenKey[aria-busy=true] .screenVerb{background:none;box-shadow:none;min-width:32px}
+.screenKey[aria-busy=true] .screenVerb:after{content:"";width:6px;height:6px;border-radius:50%;background:var(--tone);box-shadow:-10px 0 #86c7ff99,-20px 0 #86c7ff55;margin-right:6px}
+.screenKey[aria-busy=true] .screenGlyph{border-radius:50%}
+.pcSettings .pcKeys .cutKey,.plug:not(.holding){background:#ef646118;box-shadow:inset 0 0 0 1px #ef646144;color:#ffa29d}
+.pcSettings .pcKeys .cutKey.holding{background:#722e2b;color:white}
+.pcSettings .serviceZone .stopAction{color:#ff9792}
+.pcSettings .toggle button[aria-pressed=true],.mode .group button[aria-pressed=true]{background:#233d56;color:#b2dbff;box-shadow:inset 0 0 0 1px #4f9fe84f}
+.meter>span:first-child::after{content:"";display:inline-block;width:4px;height:4px;border-top:1.4px solid currentColor;border-right:1.4px solid currentColor;transform:translateY(-1px) rotate(45deg);margin-left:5px;color:#91afcb}
+.device button.pending:not(.hold){background:#f3b3541c;color:#ffd08a;box-shadow:inset 0 0 0 1px #f3b35461}
+.device :is(button.pending,button[aria-busy=true]):not(.screenKey){white-space:normal;line-height:1.2;overflow-wrap:anywhere}
+.device button.mainact.pending{padding-inline:5px;font-size:12px}
+.device .headtools button.pending{min-width:44px;padding:0}
+.device button.settingSwitch.pending{padding-inline:9px}
+:is(.settingSwitch,.auto).pending .lever{background:#93642a}
+:is(.settingSwitch,.auto)[aria-busy=true] .lever{background:#375672}
+:is(.settingSwitch,.auto)[aria-busy=true] .lever::before{background:transparent;border:2px solid #e1f2ff;border-right-color:transparent;box-shadow:none}
+:is(.settingSwitch,.auto) .lever::before{transition:left .2s var(--ease)}
+button[aria-busy=true]:not(.screenKey,.settingSwitch,.auto,.hold){color:#b6deff;background:#213e59}
+button.icon[aria-busy=true] .i{visibility:hidden}
+button.icon[aria-busy=true]::after{content:"";border:2px solid currentColor;border-right-color:transparent;border-radius:50%;width:16px;height:16px;position:absolute}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes screenTurn{to{rotate:1turn}}
+ @keyframes latch{from{translate:0 -4px}65%{translate:0 1px}to{translate:0}}
+ @keyframes lift{from{transform:none}to{transform:translate(10px,-1px) rotate(-17deg)}}
+ .screenKey[aria-busy=true] .screenGlyph::after,button.icon[aria-busy=true]::after,:is(.settingSwitch,.auto)[aria-busy=true] .lever::before{animation:screenTurn .8s linear infinite}
+ .accepted [data-screen=locked] .shackle{animation:latch .32s ease-out}
+ .accepted [data-screen=unlocked] .shackle{animation:lift .34s var(--ease)}
+}
+@container frame (max-width:370px){
+ .pcSettings .fullKey{font-size:14px;gap:7px}
+ .screenVerb{font-size:14px;min-width:69px}
+ .plate .identify{gap:3px}
+ .meter>span:first-child::after{display:none}
+}
 </style></head><body><main id="board"></main><script>/*BURROW_MODULES*/</script></body></html>

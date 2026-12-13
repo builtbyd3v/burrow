@@ -18,7 +18,7 @@ const {utilities,utilityAction}=(()=>{
  const FIELDS=['subdomain','git_branch','build_pack','ports_exposes','base_directory','build_command','start_command']
  const STACKS=['batch2-sandboxes','batch3-hub'],STACK_NAMES=['Sandboxes','Hub'],PCS=['MiniDev','Dev']
  // Memory only: nothing here reaches storage or the console. Env values live only in the form's textarea.
- const u={s:null,busy:new Map(),notes:new Map(),all:false,swap:{stack:0,dest:1,dry:true},detail:new Map(),gh:null,ghLoading:false,log:{key:'',text:'',timer:0},pick:0,css:false}
+ const u={s:null,busy:new Map(),doing:new Map(),done:new Map(),notes:new Map(),all:false,swap:{stack:0,dest:1,dry:true},detail:new Map(),gh:null,ghLoading:false,log:{key:'',text:'',timer:0},pick:0,css:false}
  const CSS=`.sheet a.ut-a{display:inline-flex;justify-content:center;align-items:center;gap:7px;border-radius:10px;min-height:36px;padding:7px 12px;font-size:13px;font-weight:550;background:var(--btn,var(--weak));color:inherit;text-decoration:none;white-space:nowrap;transition:background .2s}
 .sheet a.ut-a:hover{background:var(--hover,var(--weak))}.sheet a.ut-a.quiet{background:none}.sheet a.ut-a.quiet:hover{background:var(--weak)}
 .sheet .ut-log{margin:0;padding:12px;border-radius:10px;background:var(--track);border:1px solid var(--line);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;user-select:text;-webkit-user-select:text}
@@ -29,6 +29,7 @@ const {utilities,utilityAction}=(()=>{
 .sheet .ut-pick label:first-child{border-top:0}.sheet .ut-pick label[hidden]{display:none}
 .sheet .ut-pick input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
 .sheet .ut-pick label:has(input:checked){background:var(--selected)}.sheet .ut-pick label:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:-2px}
+.sheet button[aria-busy=true]{opacity:.8;cursor:progress}
 .sheet .ut-pick .ut-repo{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}.sheet .ut-pick small{color:var(--mute);flex:none}`
 
  function css(){
@@ -71,19 +72,24 @@ const {utilities,utilityAction}=(()=>{
  }
 
  // One request per target key. Busy and result state outlive re-renders; buttons are never touched after an await.
- async function task(s,key,label,req,okText,after){
-  if(u.busy.has(key))return
-  u.busy.set(key,label);u.notes.delete(key);render(s)
+ // A key stays held from the click until the overview after the result lands, so stale data never re-enables a write.
+ const held=k=>u.busy.has(k)||u.done.has(k)
+ // refreshOverview skips its render on a first failed poll or an unsettled UI. Show state on a mounted sheet,
+ // never over a stream, a form, an armed or held control, or a running core call.
+ function show(st){if(!st.watch&&!st.ops&&(st.page||st.sub)&&!one('form[data-edit],.pending,.holding'))render(st)}
+ async function task(s,key,label,req,okText,after,code=''){
+  if(held(key))return
+  u.busy.set(key,label);u.doing.set(key,code);u.notes.delete(key);render(s)
   const r=await req()
-  u.busy.delete(key)
+  u.busy.delete(key);u.doing.delete(key)
   if(r.signedOut)return
   u.notes.set(key,{ok:r.ok,text:r.ok?okText||str(r.message)||lastLine(r.output)||'Done':fail(r),out:tail(r.output)})
   if(r.ok&&after)after(r)
+  u.done.set(key,r.ok?code:'')
+  show(u.s||s)
   await refresh(u.s||s)
-  // refreshOverview skips its render on a first failed poll or an unsettled UI. Show the result on a mounted sheet,
-  // never over a stream, a form, an armed or held control, or a running core call.
-  const st=u.s||s
-  if(!st.watch&&!st.ops&&(st.page||st.sub)&&!one('form[data-edit],.pending,.holding'))render(st)
+  u.done.delete(key)
+  show(u.s||s)
  }
 
  // ---- State lookups ----
@@ -115,24 +121,30 @@ const {utilities,utilityAction}=(()=>{
  const say=(t,bad)=>`<p class="ut-note${bad?' bad':''}" role="${bad?'alert':'status'}">${html(t)}</p>`
  const note=k=>{const n=u.notes.get(k);return n?say(n.text,!n.ok):''}
  const out=k=>{const n=u.notes.get(k);return n?.out?`<pre class="ut-log">${html(n.out)}</pre>`:''}
- const state=(s,k,fallback)=>gate(s)?why(s):u.busy.get(k)||fallback
+ const state=(s,k,fallback)=>gate(s)?why(s):u.busy.get(k)||(u.done.get(k)&&u.notes.get(k)?.text)||fallback
+ // The clicked button carries the pending label; the target's other writes stay disabled while it is held.
+ const act=(k,code,label,pic,style,lock)=>u.busy.has(k)&&u.doing.get(k)===code
+  ?b(html(code),html(u.busy.get(k)),pic,style,'disabled aria-busy="true"'):b(html(code),label,pic,style,off(lock))
+ // Expected run state after a confirmed write, until the overview catches up.
+ const expect=(k,live)=>{const op=str(u.done.get(k)).split('/')[0];return ['halt','pause','delete'].includes(op)?false:op==='start'||op==='restart'||live}
+ const BOX={running:'Running',exited:'Stopped',created:'Not started',paused:'Paused',restarting:'Restarting',dead:'Dead'}
  // A missing target is gone only when the list is trustworthy; Performance mode and Coolify errors send empty lists.
  const gone=(s,t,what,trusted)=>back(s,t)+say(trusted?`This ${what} no longer exists.`:gate(s)||str(s.data?.coolify?.error)||'Waiting for MiniDev status.')
 
  function services(s,g,gated){
   const list=containers(s),shown=u.all?list:KEY.map(n=>list.find(c=>c.name===n)).filter(Boolean)
-  const busy=u.busy.get('backup'),log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
+  const busy=u.busy.get('backup'),hb=held('backup'),log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
   const backupSub=busy||(u.notes.get('backup')?.ok?u.notes.get('backup').text:'')||(ready(s)?log[log.length-1]||'Restic snapshot':'Both computers need Work mode')
   const running=list.filter(c=>c.state==='running').length
   const empty=!s.data?'Waiting for MiniDev status.':miniState(s)==='performance'?'Containers are paused in Performance Mode.':'No containers found.'
   return title('Services',b('refresh',u.busy.has('refresh')?'Refreshing…':'Refresh','replay','quiet',off(u.busy.has('refresh'))))+gated
    +`<div class="links">${SERVICES.map(([n,h])=>h&&!g?link(h,n):b('none',html(n),'out','act','disabled')).join('')}</div>`
-   +row('Backup to Dev D:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',off(busy||!ready(s)))+b('log','Log','','quiet'))
+   +row('Backup to Dev D:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',(busy?'aria-busy="true" ':'')+off(hb||!ready(s)))+b('log','Log','line','act'))
    +(u.notes.get('backup')?.ok===false?note('backup'):'')
    +row('Swap stack',html(u.busy.get('swap')||u.notes.get('swap')?.text||'Sandboxes or Hub'),b('swap','Configure','tune'))
    +`<div class="between"><h2>${u.all?'All':'Key'} containers</h2>${b('all',u.all?'Key only':'All containers','','quiet')}</div>`
    +(list.length?`<p class="ut-hint">${running} of ${list.length} running</p>`:'')
-   +(shown.length?shown.map(c=>row(html(c.name),html(state(s,'c:'+c.name,c.state==='running'?`${str(c.mem)||'n/a'} · ${str(c.cpu)||'0%'} CPU`:str(c.status)||str(c.state))),ib(html('box/'+c.name),'right','Manage '+c.name))).join(''):say(empty))
+   +(shown.length?shown.map(c=>row(html(c.name),html(state(s,'c:'+c.name,c.state==='running'?`Running · ${str(c.mem)||'n/a'} · ${str(c.cpu)||'0%'} CPU`:str(c.status)||str(c.state))),ib(html('box/'+c.name),'right','Manage '+c.name))).join(''):say(empty))
  }
 
  function backupLog(s){
@@ -142,11 +154,11 @@ const {utilities,utilityAction}=(()=>{
  }
 
  function swap(s,g){
-  const {stack,dest,dry}=u.swap,busy=u.busy.get('swap')
+  const {stack,dest,dry}=u.swap,busy=u.busy.get('swap'),hs=held('swap')
   const sub=busy||g||(dry?'Checks the move without changing anything':ready(s)?'Both computers ready':'Both computers need Work mode')
   return back(s,'Swap stack')+row('Stack','',buttons('stack',STACK_NAMES,stack))+row('Destination','',buttons('dest',PCS,dest))
    +row('Mode',dry?'Dry run':'Moves the containers',buttons('swapmode',['Dry run','Swap'],dry?0:1))
-   +row('Move services',html(sub),b('move',dry?'Check':'Move','patch','mainact',off(busy||g||(!dry&&!ready(s)))))
+   +row('Move services',html(sub),b('move',busy?html(busy):dry?'Check':'Move','patch','mainact',(busy?'aria-busy="true" ':'')+off(hs||g||(!dry&&!ready(s)))))
    +note('swap')+out('swap')
  }
 
@@ -154,10 +166,12 @@ const {utilities,utilityAction}=(()=>{
   if(!NAME.test(name))return gone(s,'Container','container',true)
   const c=findBox(s,name)
   if(!c)return gone(s,name,'container',!gate(s))
-  const k='c:'+name,lock=!!(g||u.busy.has(k)),running=c.state==='running',core=CORE.includes(name)
-  const stop=b(html('halt/'+name),'Stop','stop','risk',off(lock||!running||core)+(core?' title="Coolify core: stop from the host"':''))
-  const tools=running?b(html('restart/'+name),'Restart','replay','act',off(lock))+stop:b(html('start/'+name),'Start','start','act',off(lock))+stop
-  return back(s,name)+row('Container',html(state(s,k,str(c.status)||str(c.state))),tools)+note(k)
+  const k='c:'+name,lock=!!(g||held(k)),running=expect(k,c.state==='running'),core=CORE.includes(name)
+  // Stopped shows one action, Start. Core containers keep a disabled Stop that says why.
+  const stop=core?b(html('halt/'+name),'Stop','stop','risk','disabled title="Coolify core: stop from the host"'):act(k,'halt/'+name,'Stop','stop','risk',lock)
+  const tools=running?act(k,'restart/'+name,'Restart','replay','act',lock)+stop:act(k,'start/'+name,'Start','start','act',lock)
+  const now=[BOX[c.state]||str(c.state),str(c.status)].filter(Boolean).join(' · ')
+  return back(s,name)+row('Container',html(state(s,k,now)),tools)+note(k)
    +`<h2>Logs</h2>`+(g?say(s.data?'Docker paused':'MiniDev is off'):logBlock('box/'+name))
  }
 
@@ -167,12 +181,12 @@ const {utilities,utilityAction}=(()=>{
   if(!UUID.test(id))return gone(s,'App','app',true)
   const a=findApp(s,id)
   if(!a)return gone(s,'App','app',listed(s))
-  const k='a:'+id,lock=!!(g||u.busy.has(k)),st=str(a.status),running=st.startsWith('running'),url=appUrl(a)
+  const k='a:'+id,lock=!!(g||held(k)),st=str(a.status),running=expect(k,st.startsWith('running')),url=appUrl(a)
   return back(s,str(a.name)||id)+gated
    +row(html(str(a.repo)||'No repository'),html(str(a.branch))+' · '+html(state(s,k,st||'Unknown')),b(html('edit/'+id),'Edit','tune','act',off(lock))+(url?link(url,'Open'):''))
    +note(k)
-   +row('Deployment',html(url?new URL(url).host:'No domain'),running?b(html('deploy/'+id),'Redeploy','replay','act',off(lock))+b(html('pause/'+id),'Stop','stop','act',off(lock)):b(html('deploy/'+id),'Start','start','act',off(lock)))
-   +row('Delete app','Stops the container and removes its Coolify config and volumes',b(html('delete/'+id),'Delete','','risk',off(lock)))
+   +row('Deployment',html(url?new URL(url).host:'No domain'),running?act(k,'deploy/'+id,'Redeploy','up','act',lock)+act(k,'pause/'+id,'Stop','stop','risk',lock):act(k,'deploy/'+id,'Start','start','act',lock))
+   +row('Delete app','Stops the container and removes its Coolify config and volumes',act(k,'delete/'+id,'Delete','trash','risk',lock))
    +`<h2>Logs</h2>`+(g?say(s.data?'Docker paused':'MiniDev is off'):logBlock('app/'+id))
  }
 
@@ -202,7 +216,7 @@ const {utilities,utilityAction}=(()=>{
   if(d.error)return back(s,'Edit '+name)+gated+say(d.error,true)+b(html('retry/'+id),'Try again','replay')
   const x=d.app,field=(n,label,attrs='')=>`<label>${label}<input name="${n}" value="${html(x[n])}" ${attrs}></label>`
   const packs=[...EDIT_PACKS,...(x.build_pack&&!EDIT_PACKS.includes(x.build_pack)?[x.build_pack]:[])].map(p=>[p,PACK[p]||p])
-  const ek='e:'+id,lock=!!(g||u.busy.has(ek))
+  const ek='e:'+id,lock=!!(g||held(ek))
   return back(s,'Edit '+name)+gated
    +`<form data-edit="${id}" autocomplete="off" novalidate><div class="formdata"><p class="full">${html(x.git_repository)}</p>`
    +field('subdomain',`Subdomain · .${html(ZONE)}`,'required maxlength="63" pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" autocapitalize="off" spellcheck="false"')
@@ -477,27 +491,27 @@ const {utilities,utilityAction}=(()=>{
    u.busy.set('refresh','Refreshing…');render(s)
    return refresh(s).finally(()=>{u.busy.delete('refresh');render(u.s||s)})
   case 'backup':
-   if(!ready(s)||u.busy.has('backup'))return
-   return task(s,'backup','Backing up…',()=>call('/api/backup'),'Backup complete')
+   if(!ready(s)||held('backup'))return
+   return task(s,'backup','Backing up…',()=>call('/api/backup'),'Backup complete',null,'backup')
   case 'move':{
    const {stack,dest,dry}=u.swap,label=`${STACK_NAMES[stack]} to ${PCS[dest]}`
-   if(g||u.busy.has('swap')||(!dry&&!ready(s)))return
+   if(g||held('swap')||(!dry&&!ready(s)))return
    if(!dry&&!confirmed)return armControl(button,'Swap?','Move '+label)
-   return task(s,'swap',dry?'Checking…':'Moving '+label+'…',()=>call('/api/swap',{stack:STACKS[stack],direction:dest?'to-dev':'to-minidev',dryRun:dry}),(dry?'Dry run passed: ':'Moved ')+label)
+   return task(s,'swap',dry?'Checking…':'Moving '+label+'…',()=>call('/api/swap',{stack:STACKS[stack],direction:dest?'to-dev':'to-minidev',dryRun:dry}),(dry?'Dry run passed: ':'Moved ')+label,null,'move')
   }
   case 'start':case 'restart':case 'halt':{
    const c=NAME.test(v)&&findBox(s,v),k='c:'+v
-   if(!c||g||u.busy.has(k))return
+   if(!c||g||held(k))return
    if(op==='halt'){
     if(CORE.includes(v)||c.state!=='running')return
     if(!confirmed)return armControl(button,'Stop?','Stop '+v)
    }
    const act=op==='halt'?'stop':op
-   return task(s,k,{start:'Starting…',restart:'Restarting…',stop:'Stopping…'}[act],()=>call(`/api/containers/${encodeURIComponent(v)}/${act}`),{start:'Started',restart:'Restarted',stop:'Stopped'}[act])
+   return task(s,k,{start:'Starting…',restart:'Restarting…',stop:'Stopping…'}[act],()=>call(`/api/containers/${encodeURIComponent(v)}/${act}`),{start:'Started',restart:'Restarted',stop:'Stopped'}[act],null,code)
   }
   case 'deploy':case 'pause':case 'delete':{
    const a=UUID.test(v)&&findApp(s,v),k='a:'+v
-   if(!a||g||u.busy.has(k))return
+   if(!a||g||held(k))return
    const name=str(a.name)||v
    if(op==='delete'){
     if(!confirmed)return armControl(button,'Delete?','Delete '+name+'. Stops the container and removes its Coolify config and volumes.')
@@ -505,15 +519,15 @@ const {utilities,utilityAction}=(()=>{
      const st=u.s||s
      if(st.sub==='app/'+v||st.sub==='edit/'+v){st.sub=null;(st.history??=[]).length=0}
      u.notes.set('deploy',{ok:true,text:'Deleted '+name})
-    })
+    },code)
    }
    return op==='pause'
-    ?task(s,k,'Stopping…',()=>call(`/api/coolify/${v}/stop`),'Stopped')
-    :task(s,k,'Deploying…',()=>call(`/api/coolify/${v}/start`))
+    ?task(s,k,'Stopping…',()=>call(`/api/coolify/${v}/stop`),'Stopped',null,code)
+    :task(s,k,'Deploying…',()=>call(`/api/coolify/${v}/start`),'Deployment requested',null,code)
   }
   case 'envrm':{
    const d=UUID.test(v)&&u.detail.get(v),e=d?.envs?.find(x=>x.uuid===w),k='e:'+v
-   if(!e||g||u.busy.has(k)||!findApp(s,v))return
+   if(!e||g||held(k)||!findApp(s,v))return
    if(!confirmed)return armControl(button,'Remove?','Remove '+e.key)
    u.busy.set(k,'Removing…');u.notes.delete(k);keep(s)
    return call(`/api/coolify/${v}/envs/${w}`,{},'DELETE').then(r=>{
