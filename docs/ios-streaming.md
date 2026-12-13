@@ -2,10 +2,10 @@
 
 ## TL;DR
 - Every path runs over **Tailscale**. Nothing here is exposed to the public internet.
-- **MiniDev and Dev**: use the free **Moonlight** iOS app, paired once with each host's **Apollo** server.
-- **Dev** idles at zero: wake it and start Apollo first. The Control Center PWA or the `burrow-mcp` tools can do both from the phone.
+- **MiniDev and Dev**: the Burrow app opens Tandem and plays the web stream full screen inside the app, one stream at a time. The free **Moonlight** iOS app also works, paired once with each host's **Apollo** server.
+- **Dev** idles at zero: wake it and keep it in Work mode. Tandem's **Stream** starts Apollo for you; for the Moonlight app, start Apollo in Tandem or with the `burrow-mcp` tools.
 - **MacBook**: use the built-in macOS **Screen Sharing** (VNC) with a free VNC client such as **RealVNC Viewer**.
-- `burrow://stream/...` links (the Overview **Stream** buttons) open only on the Mac. On iOS, open Moonlight directly.
+- Tandem's **Moonlight** button (a `burrow://stream/...` link) shows only inside `Burrow.app` on the Mac. On iOS, open the Moonlight app directly.
 
 ---
 
@@ -14,6 +14,7 @@
 1. Install **Tailscale** from the App Store. Sign in to the same tailnet as MiniDev and Dev.
 2. Install **Moonlight Game Streaming** (free) from the App Store.
 3. Optional: in Safari, open `https://minidev.tailnet.ts.net`, then Share -> **Add to Home Screen**. This gives you the Control Center PWA.
+4. Optional: install the Burrow app from the Mac with `build-burrow-ios`. To upgrade it without bundling credentials, run `build-burrow-ios --no-secrets`: the app keeps the password and plug credentials already in the device Keychain. A first install built this way has none: sign in, then add the plug under **Plug Setup**.
 
 ## 2. Pair Moonlight with MiniDev (once)
 
@@ -27,18 +28,19 @@
 
 Dev keeps `ApolloService` on `Manual`, so Apollo is off until you start it.
 
-1. Open the Control Center PWA, **Overview** tab, **Dev 4070 Ti** card.
-2. If Dev shows `offline`, tap **Wake Dev**. Wait about 90 s until the card shows `performance` or `work`. Apollo runs on Windows, so either mode works.
-3. Tap **Start Apollo**. Wait until the pill shows `Apollo running`.
+1. Open Tandem (Burrow app or PWA) and select **Dev**.
+2. If Dev is off, tap **Wake Dev** and wait about 90 s. If Dev is in Performance mode, tap **Resume Work**: Tandem streams and starts Apollo only in Work mode.
+3. Open Dev's **Streaming** tab. Next to **Apollo**, tap **Start**. Wait until it shows `Running`.
 4. In Moonlight, tap **+** and enter `dev.tailnet.ts.net`. Tap the tile to get a PIN.
 5. Enter the PIN at `https://dev.tailnet.ts.net:47990` (PIN page). Fix the client permissions as in step 2.4.
 
 ## 4. Stream (every time)
 
-- **MiniDev**: open Moonlight, tap MiniDev, then **Desktop**.
-- **Dev**: in the PWA, Wake Dev if needed, then Start Apollo, then open Moonlight -> Dev -> **Desktop**.
-- **Pause vs end**: leaving Moonlight (on the Mac, Ctrl+Opt+Shift+Q) keeps the session running on the PC, so you resume fast. To end it for good, tap **End stream** on that PC's card (Apollo restarts in about 7 s). On the Mac, tick **End on leave** before **Start stream** to end the session automatically when you leave.
-- **When you finish with Dev**: tap **Stop Apollo** on the Dev card so Dev idles at zero. Performance Mode also stops it.
+- **MiniDev**: in Tandem, tap **Stream** on MiniDev (**View** if a session is already live). Or open Moonlight, tap MiniDev, then **Desktop**.
+- **Dev**: in Tandem, Wake Dev and Resume Work if needed, then tap **Stream**: it starts Apollo and the Desktop session. For the Moonlight app, start Apollo first (section 3), then open Moonlight -> Dev -> **Desktop**.
+- **One stream at a time**: Tandem shows one stream view. Leave it before you open the other PC.
+- **Pause vs end**: leaving the stream view or Moonlight (on the Mac, Ctrl+Opt+Shift+Q) keeps the session running on the PC, so you resume fast. To end it for good, tap **End** next to that PC's **View** button, or **End stream** in the stream view (Apollo restarts in about 7 s). On the Mac only, turn on **End stream when I leave** in the PC's **Streaming** tab to end the session when you leave the view or close the app.
+- **When you finish with Dev**: end the stream, then tap **Stop** next to **Apollo** in Dev's **Streaming** tab so Dev idles at zero. Performance Mode also stops it.
 - **Agent alternative**: an MCP client with the token can call `wake_dev`, then `dev_apollo` with `{"action":"start"}` (see [docs/services.md](services.md)).
 - **Input**: Moonlight's settings have a touch mode option (direct touch or trackpad-style mouse). A Bluetooth keyboard and mouse also work.
 

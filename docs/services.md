@@ -4,7 +4,7 @@
 - **Core PaaS**: Coolify v4.7.10 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
 - **Batch 2 (Sandboxes on MiniDev)**: SearXNG (`:8888`), Browserless v2 Chromium (`:3010`), Webtop Ubuntu XFCE (`:3021` HTTPS, stopped by default), plus weekly cleanup and 15-min health alert systemd timers.
 - **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`), Redis 7 (`:6379`), Silo S3 (`:9000/:9001`), Mailpit (`:1025/:8025`), n8n (`https://n8n.<domain>`), Ollama (`:11434`, GPU embeddings), LiteLLM (`:4000`), and manual encrypted `restic` backups to Dev `D:`.
-- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>`, native Swift `/Applications/Burrow.app`, and zero-dependency `burrow-mcp`.
+- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`, `/?classic=1` keeps the old dashboard), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), native Swift `/Applications/Burrow.app` 1.1 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp`.
 - **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
 
 ---
@@ -51,9 +51,17 @@
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
 - **Client (personal use)**: `opencode` v2.5.0 on Dev and MiniDev WSL2 (`~/.opencode/bin/opencode`). `~/.config/opencode/opencode.json` defines provider `dev-pc` -> `http://dev.tailnet.ts.net:8081/v1` with models `qwen4-35b-a3b` and `qwen4-uncensored`; T3 Code enables it via `providerInstances.opencode`. Mac Qwen models stay Mac-only (`127.0.0.1`).
 
+## Control Center UI (Tandem)
+
+- **Routes**: signed out, `/` shows the sign-in page and `/tandem` redirects (307) to `/`. Signed in, `/` redirects to `/tandem`. `/?classic=1` keeps the old dashboard as a typed-URL fallback, also when `/tandem` answers `503` with `Tandem is unavailable.`
+- **Delivery**: `GET /tandem` builds the page per request from `control-center/tandem/` (`shell.html`, `utilities.js`, `computers.js`) with a nonce CSP and `Cache-Control: private, no-store`. Frames are limited to the MiniDev bridge (`:3050`).
+- **Polling**: `/api/overview` every 15 s while the page is visible, plus on tab return, back/forward restore, and reconnect. A `401` sends you back to sign-in. Open container logs in Services poll every 4 s.
+- **Screen controls** show a green open padlock for an unlocked screen and a blue closed padlock for a locked screen. A tap shows progress in place. The padlock changes when `/api/screen` confirms the Windows state. Tandem discards older overview replies so they cannot undo the update.
+- **Per-device layout and Home**: `Burrow.app` sets `window.burrowDevice = 'mac'`, the iOS app sets `phone` or `tablet`, and a browser falls back to its viewport and pointer. The Home view (Tandem, MiniDev, or Dev) and **End stream when I leave** are stored per browser or app (`localStorage`), not synced.
+
 ## Stream State & End Stream
 
-- Streams card (below the PC cards): one tile per PC with status, **Web view**, **Moonlight** (Mac, burrow://), End stream, End on leave, Private, Settings, and Dev's Start/Stop Apollo; plus **Both side by side**. PC cards keep only mode, metrics, and Power controls: **Shut down** (`POST /api/shutdown {host}` -> `shutdown-pc.sh <host>`), plus MiniDev's Power-Cycle. Views embed the bridge's `stream.html?hostId=&appId=` (Desktop app) in the card, so no separate window opens. A PC that is not streaming gets a prompt first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` starts the Desktop session (Apollo admin API; starts Dev's ApolloService if needed), then the view opens. `GET /api/web-stream` returns the current bridge host and app ids. Success messages hide after 5 s.
+- Tandem: Home has **Stream** per PC (**View** and **End** while live). Each PC page has a **System** tab (Power, **Auto-login on next boot**) and a **Streaming** tab (**Web stream**/**View**, **End**, **Private mode**, **End stream when I leave** on the Mac layout only, Dev's Apollo **Start**/**Stop**, Apollo **Settings**, Bridge **Open**). Only inside `Burrow.app` on the Mac does the Streaming tab add **Moonlight** (`burrow://`). Streaming needs Work mode. The stream view embeds the bridge's `stream.html?hostId=&appId=` (Desktop app), one stream at a time; the native apps open it in an in-app window. A PC that is not streaming gets its Desktop session first: `POST /api/stream/launch` -> `dev-apollo.sh launch <host>` (Apollo admin API; starts Dev's ApolloService if needed). `GET /api/web-stream` returns the current bridge host and app ids.
 
 - `dev-apollo.sh status [minidev]` prints `streaming` when Apollo has an app open (checked through Apollo's admin API `GET /api/apps` -> `current_app`), else `running`, `stopped`, or `offline`. The Streams card shows a green Streaming label per PC and a red End stream while streaming.
 - `dev-apollo.sh end <host>` calls `POST /api/apps/close` (Apollo restores the physical monitors), falls back to `Restart-Service ApolloService`, then runs `burrow-private.ps1 wake` to wake sleeping monitors.
@@ -61,7 +69,7 @@
 
 ## Private Mode (Dev & MiniDev)
 
-- Each Streams tile has a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
+- Each PC's **Streaming** tab (and the stream view) has a **Private** switch. API `POST /api/private {host, action: on|off}` runs `~/cloud/scripts/private-mode.sh <dev|minidev> <on|off>`, which calls `C:\Users\Dev\burrow-private.ps1` over `ssh dev-win` / `ssh minidev-win` and caches the state in `~/cloud/state/private-<host>` (read by `/api/overview`, no SSH on the poll).
 - On: writes `C:\ProgramData\Burrow\private.on` and starts task `BurrowPrivateGuard` (at logon, interactive, highest). The guard installs low-level keyboard and mouse hooks that drop physical input but pass injected input (Moonlight, Synergy), and blanks the monitors every 60 s unless a stream is active (UDP 47998-48000).
 - Off: removes the flag, unregisters the task, kills the guard process, and wakes the monitors. Off is instant; on asks for confirmation.
 - `status` is on only while the guard process runs. A failed on rolls back (no flag, no task). Desk escape when SSH is down: hold Ctrl+Alt+Shift and press F12.
@@ -73,6 +81,16 @@
 - `~/cloud/scripts/boot-signin.sh`: `unlock <host> [--dry-run]` signs in now; `lock <host> [--dry-run]` locks the signed-in session; `status <host>` prints the screen state. Hosts: `dev`, `minidev`.
 - `burrow-signin.ps1 -Action unlock|lock|status` lives on both PCs (`scp burrow-signin.ps1 <host>:burrow-signin.ps1`, hosts `dev-win` / `minidev-win`). `status` prints `locked`, `unlocked`, or `starting`. `unlock` runs a one-shot SYSTEM task that starts a worker in the console session and types the PIN on the Winlogon desktop with `SendInput`, following Win11's switch from the Default desktop (lock curtain) to Winlogon (PIN box). `lock` runs a one-shot `BurrowLock` task as the signed-in user that calls `LockWorkStation`, and fails if the screen is not locked within 5 s.
 - Live detection, no polling cost: `host-metrics.sh` reads MiniDev's Windows process list through `tasklist.exe` (LogonUI = `locked`, Explorer = `unlocked`, neither = `starting`, no answer = `null`). `dev-metrics.sh` adds one line to its existing SSH call (LogonUI process, else a signed-in user).
+
+## Restart, Power Cut & One-Time Auto-Login (Dev & MiniDev)
+
+<img src="assets/minidev-power.png" width="430" alt="MiniDev on Mac shows Restart and Shut down above a separate warning and Power cut button.">
+
+- **Restart** (System tab, hold 1.2 s): `POST /api/restart {host}` -> `restart-pc.sh <host>` runs a normal Windows restart (`shutdown /r /t 0`, never forced), so an open app can block or cancel it. MiniDev stops Docker first (a failed stop aborts) and schedules a Docker start after 300 s in case the restart does not happen. Dev needs Windows SSH `:22`.
+- **Shut down** (hold 1.2 s): `POST /api/shutdown {host}` -> `shutdown-pc.sh <host>` (`shutdown /s /t 5`; MiniDev stops Docker first).
+- **Emergency power cut (MiniDev only)**: a Voice Monkey smart-plug cycle, separate from Restart. It skips the Windows shutdown, so database writes in progress can be lost. On the Mac and in browsers, **Power cut** (hold 1.2 s) calls `POST /api/minidev/plug` on MiniDev and shows only when `VOICEMONKEY_TOKEN` and `VOICEMONKEY_DEVICE` are set. On iPhone and iPad, the app draws its own plug button (hold 2 s, release to cancel) that calls Voice Monkey from the device with Keychain credentials, so it works while MiniDev is down. **Plug Setup** saves credentials and never fires the plug.
+- **One-time auto-login** (System tab, **Auto-login on next boot**): off by default; arming needs a second tap. `POST /api/auto-login {host, enabled}` -> `auto-login.sh arm|disarm <host>` records the current Windows boot time. After a new Windows boot with a locked screen, it consumes the flag and runs one `boot-signin.sh unlock`. `/api/overview` reads only the flag file (no probe).
+- **Auto-login limits**: one attempt, no retry; a failed unlock still uses up the flag. A boot first seen more than 15 min late counts as missed. Dev is checked every 30 s, only while MiniDev's Control Center runs; MiniDev is checked only when its Control Center starts (about 5 min of retries). A WSL, service, or Control Center restart is not a boot, and an already unlocked screen is left as is. The PC then stays signed in at the desk until you lock it.
 
 ## Private GitHub Repo Quick-Deploy (`deploy-repo` & Control Center Deploy Tab)
 

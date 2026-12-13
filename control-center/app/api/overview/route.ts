@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { json, oneOf, withAuth } from "@/lib/api";
 import { coolify, list, message, rec, str } from "@/lib/coolify";
+import { isArmed } from "@/lib/power";
 import { CLOUD, SCRIPTS, parseJson, run } from "@/lib/run";
 import type { Container, DevStatus, HostMetrics, MiniDevStatus, Overview } from "@/lib/types";
 
@@ -101,6 +102,7 @@ export const GET = withAuth(async () => {
     minidevApollo: oneOf(minidevApollo.output, ["streaming", "running"] as const) ? minidevApollo.output : "stopped",
     minidevPlugConfigured: Boolean(process.env.VOICEMONKEY_TOKEN?.trim() && process.env.VOICEMONKEY_DEVICE?.trim()),
     privateMode: { dev: await privateOn("dev"), minidev: await privateOn("minidev") },
+    autoLogin: { minidev: isArmed("minidev"), dev: isArmed("dev") },
     containers: ctrs,
     backupLog: backup,
     coolify: coolifyData,

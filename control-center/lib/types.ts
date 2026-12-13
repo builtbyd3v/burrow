@@ -66,6 +66,8 @@ export type Overview = {
   minidevApollo: Exclude<ApolloState, "offline">;
   minidevPlugConfigured: boolean;
   privateMode: { dev: boolean; minidev: boolean };
+  // One-time sign-in armed for the next Windows boot. Read from local state files, no probe.
+  autoLogin: { minidev: boolean; dev: boolean };
   containers: Container[];
   backupLog: string[];
   coolify: { version: string | null; apps: CoolifyApp[]; servers: Named[]; projects: Named[]; error: string | null };
