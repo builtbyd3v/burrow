@@ -176,7 +176,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    if(u.s)show(u.s)
   })
  }
- const ghLink=(x,label)=>str(x?.url).startsWith('https://github.com/')?link(x.url,label):''
  function capCard(g){
   if(!u.cap||!u.cap.loading&&Date.now()-u.cap.at>60000)loadCap()
   const {data:d,error,loading}=u.cap,errs=d?.errors||{}
@@ -184,9 +183,10 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const run=d?.run,build=run?str(run.status==='completed'?run.conclusion:run.status).replace(/_/g,' '):errs.run?'unavailable':'none yet'
   const mac=str(d?.mac?.version)||str(d?.mac?.tag)||'Not reported yet'
   const problem=error||Object.values(errs).map(str).filter(Boolean)[0]
-  return `<h2>Cap 120 fps</h2>`
-   +row('Upstream '+html(d?tag(d.upstream,'upstream','No release yet'):loading?'Loading…':'Unavailable'),'Mac installed: '+html(d?mac:'…'),act('cap','capbuild','Build now','up','act',!!(g||held('cap'))))
-   +(d?row('Fork '+html(tag(d.release,'release','No release yet')),'Last build: '+html(build),ghLink(d.release,'Release')+ghLink(run,'Run')):'')
+  const up=tag(d?.upstream,'upstream','No release yet'),rel=tag(d?.release,'release','No release yet')
+  const versions=str(d?.upstream?.tag)&&up===rel?up:`Upstream ${up} · Fork ${rel}`
+  const sub=d?`${versions} · Mac ${mac} · ${build}`:loading?'Loading…':'Unavailable'
+  return row('Cap 120 fps',html(sub),act('cap','capbuild','Build now','up','act',!!(g||held('cap'))))
    +(problem?say(problem,true):'')+note('cap')
  }
 
