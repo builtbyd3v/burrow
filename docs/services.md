@@ -84,6 +84,8 @@
 
 ## Restart, Power Cut & One-Time Auto-Login (Dev & MiniDev)
 
+<img src="assets/minidev-power.png" width="430" alt="MiniDev on Mac shows Restart and Shut down above a separate warning and Power cut button.">
+
 - **Restart** (System tab, hold 1.2 s): `POST /api/restart {host}` -> `restart-pc.sh <host>` runs a normal Windows restart (`shutdown /r /t 0`, never forced), so an open app can block or cancel it. MiniDev stops Docker first (a failed stop aborts) and schedules a Docker start after 300 s in case the restart does not happen. Dev needs Windows SSH `:22`.
 - **Shut down** (hold 1.2 s): `POST /api/shutdown {host}` -> `shutdown-pc.sh <host>` (`shutdown /s /t 5`; MiniDev stops Docker first).
 - **Emergency power cut (MiniDev only)**: a Voice Monkey smart-plug cycle, separate from Restart. It skips the Windows shutdown, so database writes in progress can be lost. On the Mac and in browsers, **Power cut** (hold 1.2 s) calls `POST /api/minidev/plug` on MiniDev and shows only when `VOICEMONKEY_TOKEN` and `VOICEMONKEY_DEVICE` are set. On iPhone and iPad, the app draws its own plug button (hold 2 s, release to cancel) that calls Voice Monkey from the device with Keychain credentials, so it works while MiniDev is down. **Plug Setup** saves credentials and never fires the plug.
