@@ -66,7 +66,9 @@ function derive(d,i){
  h.mode=st==='performance'?1:st==='work'?0:null
  if(!h.up)return h
  const m=i?d.devHost:d.host,g=m?.gpu
- h.locked=m?.screen==='locked'?true:m?.screen==='unlocked'?false:null;h.starting=m?.screen==='starting'
+ // Dev's lock state comes from the 5 s light check when it is newer than the overview (see applyDev).
+ const sc=i&&d.devScreen?d.devScreen:m?.screen
+ h.locked=sc==='locked'?true:sc==='unlocked'?false:null;h.starting=sc==='starting'
  if(!m)return h
  const diskAvail=Number.isFinite(m.diskC?.avail)?m.diskC.avail:null
  const diskTotal=Number.isFinite(m.diskC?.total)?m.diskC.total:null
@@ -1014,7 +1016,7 @@ async function call(s,button,url,body,text,patch){
 }
 const offText=(s,i)=>{
  const p=s.power[i],h=s.hosts[i]
- return p?(p.op==='power'?'Shutting down':'Restarting')+(p.uncertain?'?':''):!h.known?(s.fails>1?pc[i]+' is unreachable':s.data?pc[i]+' status unavailable':'Connecting…'):pc[i]+' is off'
+ return p?(p.op==='power'?'Shutting down':'Restarting')+(p.uncertain?'?':''):!h.known?(h.checking?'Checking…':s.fails>1?pc[i]+' is unreachable':s.data?pc[i]+' status unavailable':'Connecting…'):pc[i]+' is off'
 }
 // Restart and shutdown stay pending until the host is seen going down (and, for a restart, coming back).
 function settle(s,i,failed){
@@ -1045,8 +1047,43 @@ function refreshOverview(s){
  polling=loadOverview(s).finally(()=>{polling=null;if(pollAgain){pollAgain=false;refreshOverview(s)}})
  return polling
 }
-async function loadOverview(s){
+// Light Dev check every 5 s (/api/dev-state: power + lock, about 0.3 s), between the 15 s overviews.
+// Skipped while an overview runs: that answer carries the same fields.
+let devPolling=false
+async function loadDevState(s){
+ if(devPolling||polling||!s.data)return
+ devPolling=true
  const started=revision
+ try{
+  const res=await fetch('/api/dev-state',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout?.(10000)})
+  if(res.status===401){location.replace('/');return}
+  const d=res.ok?await res.json():null
+  if(!d||typeof d!=='object'||started!==revision||polling||!s.data)return
+  s.devState={dev:d.dev,screen:d.screen,at:Date.now()}
+  applyDev(s)
+ }catch{}finally{devPolling=false}
+}
+function applyDev(s){
+ const v=s.devState
+ if(!v.dev)return
+ s.data.dev=v.dev
+ if(v.screen)s.data.devScreen=v.screen
+ s.devAt=v.at
+ const q=s.parts[1],old=s.hosts[1],was=old.checking?old.wasUp:old.up,h=derive(s.data,1)
+ s.hosts[1]=h
+ settle(s,1,false)
+ if(h.up!==was){
+  const at=performance.now()
+  q.event={at,from:powerFrame(q,was,at)}
+  if(!h.up){q.inspect=-1;q.sample=null}
+  refreshOverview(s) // power changed: the overview brings the metrics
+ }
+ if(s.watch)patchViewer(s)
+ if(settledUI(s)){s.dirty=false;render(s)}
+ else s.dirty=true
+}
+async function loadOverview(s){
+ const started=revision,t0=Date.now()
  let d=null,failed=false
  try{
   const res=await fetch('/api/overview',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout?.(30000)})
@@ -1061,8 +1098,14 @@ async function loadOverview(s){
   // One miss keeps the last state. Two in a row: no data at all, never stale numbers.
   if(s.fails<2){note(s);return}
   s.data=null
- }else{s.fails=0;s.problem=null;s.data=d;s.lastOkAt=Date.now()}
- const was=s.hosts.map(h=>h.up),at=performance.now()
+ }else{
+  s.fails=0;s.problem=null;s.data=d;s.lastOkAt=s.devAt=Date.now()
+  // A light Dev check that answered while this overview ran is newer than its Dev fields.
+  const v=s.devState
+  if(v&&v.at>t0){if(v.dev)d.dev=v.dev;if(v.screen)d.devScreen=v.screen}
+ }
+ // "Checking" is not a power change: compare with the state shown before it.
+ const was=s.hosts.map(h=>h.checking?h.wasUp:h.up),at=performance.now()
  s.hosts=[0,1].map(i=>derive(failed?null:d,i))
  for(const i of [0,1]){
   const h=s.hosts[i],q=s.parts[i],real=h.up
@@ -1140,9 +1183,19 @@ function patchViewer(s){
  if(d)d.className='dot '+(!h.up?'off':h.live?'live':'')
 }
 function startPolling(s){
- const show=()=>{if(document.visibilityState==='visible')refreshOverview(s)}
+ const show=()=>{
+  if(document.visibilityState!=='visible')return
+  // Back after a covered or hidden window: never show a Dev state older than 20 s as current.
+  if(s.devAt&&Date.now()-s.devAt>20000&&!s.power[1]){
+   s.hosts[1]={...blank(1),checking:true,wasUp:s.hosts[1].checking?s.hosts[1].wasUp:s.hosts[1].up}
+   if(settledUI(s))render(s)
+   else s.dirty=true
+  }
+  refreshOverview(s)
+ }
  refreshOverview(s)
  setInterval(show,15000)
+ setInterval(()=>{if(document.visibilityState==='visible')loadDevState(s)},5000)
  document.addEventListener('visibilitychange',show)
  addEventListener('pageshow',e=>{if(e.persisted)show()})
  addEventListener('online',show)
