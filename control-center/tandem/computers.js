@@ -845,7 +845,7 @@ function kraken(){
   g.translate(...p);disc(0,0,11,'#4f9fe846','#82c7ff',1.3);disc(0,0,4,'#fff','#4f9fe8',1.5);g.restore()
  }
 }
-const pc=['MiniDev','Dev'],cases=['HYTE Revolt 3','NZXT H9 Elite'],tabs=['Computers','Services','Deploy']
+const pc=['MiniDev','Dev'],tabs=['Computers','Services','Deploy']
 const active=0
 // The native apps set window.burrowDevice. A browser falls back to its viewport and pointer.
 function layout(){
@@ -1215,7 +1215,7 @@ function graph(s,i,j){
 }
 function model(s,i){
  const h=s.hosts[i],q=s.parts[i]
- return `<div class="figure"><canvas class="model" tabindex="0" aria-label="${cases[i]}. Drag or use arrow keys to rotate. ${s.focus?'Select a component or press Enter to inspect.':'Tap or press Enter to focus.'}"></canvas>
+ return `<div class="figure"><canvas class="model" tabindex="0" aria-label="${pc[i]} model. Drag or use arrow keys to rotate. ${s.focus?'Select a component or press Enter to inspect.':'Tap or press Enter to focus.'}"></canvas>
  ${!i?b('handle','','','handle','aria-label="Toggle carry handle" title="'+(q.handle?'Fold down':'Flip up')+' handle" '+press(q.handle)):''}
  ${i&&h.known&&!h.up&&!s.power[i]?ib('wake/1','on','Wake Dev','hardware wake'):hold('power',i,s.power[i]?offText(s,i)+' '+pc[i]:'Shut down '+pc[i],'hardware '+(i?'round':'square'))}
  </div>`
@@ -1236,7 +1236,7 @@ function viewer(s){
 const back=(s,t)=>`<div class="back">${ib('back','left','Back')}<h1>${html(t)}</h1></div>`
 
 
-const partNames=['NZXT H9 Elite','ROG Strix X870-F Gaming WiFi','G.Skill Trident Z5 RGB','Kraken Elite 360 RGB','ROG Strix RTX 4070 Ti OC','CableMod ModFlex','F120 RGB × 10']
+const partNames=['Case','ROG Strix X870-F Gaming WiFi','G.Skill Trident Z5 RGB','Kraken Elite 360 RGB','ROG Strix RTX 4070 Ti OC','CableMod ModFlex','F120 RGB × 10']
 const partInfo=['Black · Dual chamber','ATX · AM5','2 × 16 GB · DDR5-5200','360 mm · Liquid cooling','12 GB · GDDR6X','Black sleeved cables','Bottom + side in · Top + rear out']
 symbols.enlarge='M9 4H4v5M15 4h5v5M9 20H4v-5m11 5h5v-5'
 symbols.vent='M3 8h10a3 3 0 1 0-3-3M2 12h17a2 2 0 1 0-2-2M4 16h10a3 3 0 1 1-3 3'
@@ -1566,7 +1566,7 @@ async function setScreen(s,i,action){
 }
 function nameplate(s,i){
  const h=s.hosts[i]
- return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span><small>${cases[i]}</small>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h,s.screenBusy[i])}<span class="compactControl" data-screen-control aria-live="polite">${screenControl(s,i,true)}</span></div></div>`
+ return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h,s.screenBusy[i])}<span class="compactControl" data-screen-control aria-live="polite">${screenControl(s,i,true)}</span></div></div>`
 }
 function automatic(s,i,short=false){
  const m=s.hosts[i]
@@ -1653,7 +1653,7 @@ function focusPage(s){
  return `<section class="focusview" data-unit="${i}">${switcher(s)}
  <div class="focusbody">
  <div class="instrument">
- <div class="caption"><h2>${cases[i]}</h2>${i?'':`<span class="powercue${m.up?' on':''}"><i></i>${wait?offText(s,i):!m.known?'Unknown':m.up?'On':'Off'}</span>`}${b('enlarge','Inspect','enlarge','quiet')}</div>
+ <div class="caption">${i?'':`<span class="powercue${m.up?' on':''}"><i></i>${wait?offText(s,i):!m.known?'Unknown':m.up?'On':'Off'}</span>`}${b('enlarge','Inspect','enlarge','quiet')}</div>
  ${model(s,i)}
  <div class="stats">${m.up?stat||metrics(s,i):`<div class="bootstate"><strong>${wait||!m.known?offText(s,i):pc[i]+' is off'}</strong><small>${m.auto?'Will log in at startup':!m.known?'Waiting for status':'Readings resume at startup'}</small></div>`}</div>
  </div>
@@ -1686,7 +1686,7 @@ function focusMachine(s,i){
 function hardware(s){
  const i=s.sel,k=s.part
  const labels=i?['Case','Board','RAM','Cooler','GPU','Cables','Fans']:['Case','Handle','Front I/O','Mesh']
- const title=i?partNames[k]:['HYTE Revolt 3','Carry handle','Power and ports','Side panel'][k]
+ const title=i?partNames[k]:['Case','Carry handle','Power and ports','Side panel'][k]
  const sub=i?partInfo[k]:['Black · 178 × 409 × 253 mm',s.parts[0].handle?'Raised':'Folded','USB-C · USB-A × 2 · Audio','Perforated steel'][k]
  const action=i?b('air','Airflow','vent','quiet',press(k===6)):k<2?b('handle',s.parts[0].handle?'Fold down':'Flip up','','act'):''
  return `<section class="optic" data-unit="${i}"><div class="lensbar">${b('smaller',pc[i],'left','quiet')}<div class="lensName" aria-live="polite"><strong>${title}</strong><small>${sub}</small></div>${action}</div>${model(s,i)}<div class="legend">${labels.map((v,j)=>b('part/'+j,v,'','quiet',press(k===j))).join('')}</div></section>`

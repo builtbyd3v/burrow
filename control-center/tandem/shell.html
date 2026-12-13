@@ -509,7 +509,7 @@ textarea,input,select{padding:10px;border-radius:9px;background:var(--track);bor
 
 
 .scenarios .sim{margin-right:auto;padding-left:6px}
-.identity{display:grid;justify-items:start;gap:0;padding:0 4px;background:none;text-align:left}
+.identity{min-height:44px;padding:0 4px;background:none;text-align:left}
 .identity>span{display:flex;align-items:center;gap:9px;font-size:24px;font-weight:630;letter-spacing:-.035em;line-height:1.25}
 .identity .i{width:16px;height:16px;color:var(--link);transition:transform .32s var(--ease)}
 .identity:not(:disabled):hover{background:none;color:var(--link)}
@@ -534,7 +534,7 @@ textarea,input,select{padding:10px;border-radius:9px;background:var(--track);bor
 .focusbody{display:grid;grid-template-columns:minmax(0,1fr) minmax(364px,42%);gap:4cqw;align-items:stretch}
 .instrument,.controls{min-width:0}
 .instrument{display:grid;grid-template-rows:auto 1fr auto}
-.caption{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 6px}
+.caption{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 6px}
 .caption button{color:var(--link)}
 .d0 .focusview .figure{height:auto;order:initial;grid-area:auto;min-height:258px}
 .controltitle h2{font-size:18px}
@@ -580,7 +580,6 @@ textarea,input,select{padding:10px;border-radius:9px;background:var(--track);bor
  .controls .line{min-height:53px}
  .controls small,.modehelp{font-size:11px}
  .controls button{font-size:12px}
- .caption h2{font-size:20px}
  .controls .actions button:not(.labeled,.auto){padding-inline:8px}
  .play .mainact{padding-inline:11px}
  .play .auto{font-size:12px;margin:0;padding-inline:5px}
@@ -690,11 +689,9 @@ textarea,input,select{padding:10px;border-radius:9px;background:var(--track);bor
  .controls .actions{gap:0}
  .d0 .controls .line{gap:1px}
  .d0 .controls .toggle button{padding-inline:9px}
- .caption h2{font-size:18px}
 }
 @container frame (min-width:596px) and (max-width:680px){
  .focusbody{grid-template-columns:1fr minmax(300px,50%)}
- .caption h2{font-size:18px}
  .d0 .stats .meter strong{font-size:15px}
  .d0 .stats .meter>span{font-size:11px}
 }
