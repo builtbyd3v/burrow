@@ -22,6 +22,25 @@ func burrowStreamArgs(_ url: URL) -> [String]? {
     }
 }
 
+/// burrow://power/minidev: cut MiniDev's smart-plug power. Every caller gets the same confirm dialog first.
+func isPowerCut(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "burrow" && url.host?.lowercased() == "power" && url.path == "/minidev"
+}
+
+/// Voice Monkey creds for the MiniDev smart plug, written (mode 600) by build-burrow-app. Kept on the Mac so the plug
+/// works while MiniDev is down. Read at use, never logged.
+let plugEnvURL = URL(fileURLWithPath: "\(home)/.config/burrow/plug.env")
+func plugCreds() -> (token: String, device: String)? {
+    guard let text = try? String(contentsOf: plugEnvURL, encoding: .utf8) else { return nil }
+    var vals: [String: String] = [:]
+    for line in text.split(separator: "\n") {
+        let kv = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        if kv.count == 2 { vals[kv[0]] = kv[1] }
+    }
+    guard let t = vals["VOICEMONKEY_TOKEN"], !t.isEmpty, let d = vals["VOICEMONKEY_DEVICE"], !d.isEmpty else { return nil }
+    return (t, d)
+}
+
 /// Pages that stay inside the app: the Control Center origin only (https, default port).
 func isControlCenter(_ url: URL) -> Bool {
     url.scheme == "https" && url.host == controlCenter.host && (url.port == nil || url.port == 443)
@@ -85,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var openedForURL = false
     var retryTimer: Timer?
     var streamWindows: [NSWindow] = []
+    var offlineShown = false   // our offline page is up: its plug link may ask for the power cut
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMainMenu()
@@ -166,7 +186,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
     }
 
+    // Same warning as the iPhone plug. No default button, so Return cannot fire it; Escape cancels.
+    @objc func confirmPowerCut() {
+        guard let creds = plugCreds() else {
+            notify("Plug not set up. Run build-burrow-app while MiniDev is reachable.")
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Cut MiniDev power?"
+        alert.informativeText = "The smart plug cuts power and MiniDev boots again in about 10 s. This skips the Windows shutdown, so database writes in progress can be lost."
+        let cut = alert.addButton(withTitle: "Cut Power")
+        cut.hasDestructiveAction = true
+        cut.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        powerCut(creds)
+    }
+
+    /// Calls Voice Monkey straight from the Mac, so it works while MiniDev is down. Same request as /api/minidev/plug.
+    func powerCut(_ c: (token: String, device: String)) {
+        notify("Cutting MiniDev power...")
+        var req = URLRequest(url: URL(string: "https://api-v3.voicemonkey.io/trigger")!, timeoutInterval: 12)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(c.token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["device": c.device])
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let msg: String
+            if let err { msg = "Power cut failed: \(err.localizedDescription)" }
+            else if (200...299).contains(status) && reply?["success"] as? Bool != false { msg = "Power cut sent. MiniDev boots again in about 10 s." }
+            else { msg = "Power cut failed: \(reply?["error"] as? String ?? "Voice Monkey HTTP \(status)")" }
+            DispatchQueue.main.async { notify(msg) }
+        }.resume()
+    }
+
     func handleBurrow(_ url: URL) {
+        if isPowerCut(url) { confirmPowerCut(); return }
         guard let args = burrowStreamArgs(url) else { NSSound.beep(); notify("Ignored unknown link: \(url.absoluteString)"); return }
         runBurrowStream(args)
     }
@@ -190,6 +249,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
+        // The offline page is not the Control Center, so its plug link gets its own narrow pass.
+        if offlineShown && isPowerCut(url) && action.targetFrame?.isMainFrame == true {
+            DispatchQueue.main.async { self.confirmPowerCut() }   // no modal inside a WebKit policy callback
+            return decisionHandler(.cancel)
+        }
         // Sub-frame loads (embeds) are left alone unless they try a burrow:// link.
         if action.targetFrame?.isMainFrame == false && url.scheme?.lowercased() != "burrow" { return decisionHandler(.allow) }
         decisionHandler(route(url, mainFrame: action.targetFrame?.isMainFrame == true && fromControlCenter(action)) ? .allow : .cancel)
@@ -240,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let u = webView.url, isControlCenter(u) { retryTimer?.invalidate(); retryTimer = nil }
+        if let u = webView.url, isControlCenter(u) { retryTimer?.invalidate(); retryTimer = nil; offlineShown = false }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -265,11 +329,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         main{max-width:380px;padding:24px}h1{margin:0 0 8px;font-size:20px;font-weight:600}
         p{margin:0 0 16px;color:#a3a3a3}code{display:block;margin-bottom:16px;padding:10px 12px;border-radius:8px;background:#171717;color:#d4d4d4;font-size:12px}
         a{display:inline-block;padding:8px 14px;border-radius:8px;background:#fff;color:#0a0a0a;text-decoration:none;font-weight:500}
+        a.cut{margin-left:8px;background:#171717;color:#ef6461;box-shadow:inset 0 0 0 1px #3a1d1d}
         </style><main><h1>Burrow is offline</h1>
         <p>Check that Tailscale is connected and MiniDev has finished booting. Retrying every 5 s.</p>
-        <code>\(msg)</code><a href="\(controlCenter.absoluteString)">Retry now</a></main>
+        <code>\(msg)</code><a href="\(controlCenter.absoluteString)">Retry now</a>\(plugCreds() == nil ? "" : "<a class=\"cut\" href=\"burrow://power/minidev\">Cut MiniDev power</a>")</main>
         """
         webView.loadHTMLString(html, baseURL: nil)
+        offlineShown = true
         retryTimer?.invalidate()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.loadControlCenter() }
     }
@@ -356,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         m.addItem(.separator())
         add("MiniDev Work Mode", #selector(minidevWorkMode))
         add("MiniDev Performance Mode", #selector(minidevPerformanceMode))
+        add("Cut MiniDev Power…", #selector(confirmPowerCut))
         m.addItem(.separator())
         add("Wake Dev", #selector(wakeDev))
         add("Dev Work Mode", #selector(workMode))

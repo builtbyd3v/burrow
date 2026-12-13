@@ -50,7 +50,7 @@ flowchart TD
     User -->|"Docker CLI / SSH :2222"| MiniDev
     User -->|"Mac only: burrow:// + native Moonlight"| WinMini
     User -->|"Mac only: burrow:// + native Moonlight"| WinDev
-    User -->|"iOS app: Voice Monkey smart-plug power cut (emergency)"| MiniDev
+    User -->|"iOS app + Burrow.app: Voice Monkey smart-plug power cut (emergency)"| MiniDev
 
     CC -->|"Allowlisted scripts"| MiniDev
     MCP -->|"Allowlisted scripts"| MiniDev
@@ -67,7 +67,7 @@ flowchart TD
 - **PaaS (Coolify v4 on MiniDev WSL2)**: Self-hosted Git-to-Docker deploys on custom subdomains with zero monthly fee. Runner-up: Dokku or raw Docker Compose over SSH.
 - **Control Center UI (Next.js 16 App Router + Tailwind v4 + Motion on host systemd)**: Runs directly on MiniDev with a fixed `execFile` allowlist instead of exposing the Docker socket over TCP. Signed-in `/` redirects to Tandem (`/tandem`), a route-served HTML shell with a per-request nonce CSP; `/?classic=1` keeps the React dashboard as a fallback. Runner-up: Homarr or Portainer (too generic, no Dev Performance/Work toggle or WoL).
 - **Agent Interface (Zero-dependency Node 24 TypeScript MCP server)**: Implements MCP Streamable HTTP directly on `node:http` with constant-time Bearer token comparison, origin checking, and strict argument validation. Runner-up: Express/SDK wrapper (extra dependencies for 8 small allowlisted tools).
-- **Mac Companion App (Native Swift/AppKit + `WKWebView`)**: Compiles with `swiftc` and zero external packages into a menu-bar resident app and `burrow://` protocol handler with offline/502 retry backoff. Version 1.1 tells the page it runs on a Mac (`window.burrowDevice`), which is the only place Tandem shows its Moonlight button. The iPhone/iPad app (SwiftUI + `WKWebView`) sets its own device type for the layout and keeps the Control Center password and plug credentials in the Keychain; `build-burrow-ios --no-secrets` upgrades it in place without bundling credentials. Runner-up: Electron or Tauri (heavier footprint for a single-origin wrapper).
+- **Mac Companion App (Native Swift/AppKit + `WKWebView`)**: Compiles with `swiftc` and zero external packages into a menu-bar resident app and `burrow://` protocol handler with offline/502 retry backoff. Version 1.1 tells the page it runs on a Mac (`window.burrowDevice`), which is the only place Tandem shows its Moonlight button. Version 1.2 adds the emergency MiniDev plug cut (menu bar and offline page), called from the Mac with creds in `~/.config/burrow/plug.env`. The iPhone/iPad app (SwiftUI + `WKWebView`) sets its own device type for the layout and keeps the Control Center password and plug credentials in the Keychain; `build-burrow-ios --no-secrets` upgrades it in place without bundling credentials. Runner-up: Electron or Tauri (heavier footprint for a single-origin wrapper).
 - **Remote Desktop (Apollo + native Moonlight fullscreen)**: Hardware-encoded NVENC streaming with SudoVDA virtual displays sized to the Mac's Retina resolution (`120 Hz`, `HEVC RExt 4:4:4`), launched by `burrow://stream/<host>` or `stream-<host>`. Runner-up: Moonlight Web in the browser (removed: letterboxed viewport, extra container), Parsec (closed source), or RDP (poor GPU latency).
 - **Object Storage (`pgsty/silo`)**: Drop-in S3 API and console replacement after official MinIO container images were archived in 2026. Runner-up: Garage (less familiar console).
 - **Backups (`restic` over SFTP to Dev `D:`)**: Deduplicated AES-256 encrypted snapshots triggered manually when Dev is in Work Mode. Runner-up: BorgBackup.

@@ -23,6 +23,24 @@ swift "$SRC/make-icon.swift" "$TMP/AppIcon.iconset"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/Burrow.app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$TMP/Burrow.app"
 
+# Voice Monkey creds for Cut MiniDev Power, copied from MiniDev without printing them. They live on the Mac (mode 600)
+# so the plug works while MiniDev is down. MiniDev unreachable: the old file stays.
+PLUG_ENV="$HOME/.config/burrow/plug.env"
+if vm=$(ssh -o BatchMode=yes -o ConnectTimeout=8 minidev-docker \
+  'grep -E "^VOICEMONKEY_(TOKEN|DEVICE)=." ~/cloud/.env 2>/dev/null || true'); then
+  vm=$(printf '%s\n' "$vm" | sed -E "s/=[\"']?([^\"']*)[\"']?\$/=\1/")
+  if [[ $(grep -c . <<<"$vm") -eq 2 ]]; then
+    mkdir -p "${PLUG_ENV%/*}"
+    (umask 077; printf '%s\n' "$vm" >"$PLUG_ENV.tmp")
+    mv "$PLUG_ENV.tmp" "$PLUG_ENV"
+    echo "Plug credentials: saved to $PLUG_ENV"
+  else
+    echo "Plug credentials: not set on MiniDev; the plug stays off"
+  fi
+else
+  echo "Plug credentials: MiniDev unreachable; kept $PLUG_ENV" >&2
+fi
+
 osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 # The old handler app also claims burrow://, so drop it on a real install.
