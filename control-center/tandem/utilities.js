@@ -1,7 +1,7 @@
 // Tandem Services and Deploy tabs over the real Control Center API.
 // Needs BURROW (before this file) and the core helpers html, one, many, b, ib, svg, buttons, row, title, back,
 // armControl, render and refreshOverview (after it). Helpers are only called at event or render time.
-const {utilities,utilityAction}=(()=>{
+const {utilities,utilityAction,formatBackupStatus}=(()=>{
  const NAME=/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/,UUID=/^[a-z0-9]{8,40}$/,DNS=/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i
  const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/,BRANCH=/^[\w./-]{1,100}$/,SUB=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
  const PUBLIC=/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\.git)?$/
@@ -60,6 +60,40 @@ const {utilities,utilityAction}=(()=>{
  }
  const str=v=>typeof v==='string'?v:''
  const lastLine=t=>str(t).trim().split('\n').pop()?.trim()||''
+ const fmtAge=ms=>{
+  const m=Math.floor(Math.max(0,ms)/60000)
+  if(m<1)return '<1m ago'
+  if(m<60)return m+'m ago'
+  const h=Math.floor(m/60)
+  return h<24?h+'h ago':Math.floor(h/24)+'d ago'
+ }
+ const parseLogLine=line=>{
+  const m=str(line).trim().match(/^(\d{4}-\d{2}-\d{2}T[^\s]+)\s+(.*)$/)
+  if(!m)return null
+  const ts=Date.parse(m[1])
+  return Number.isFinite(ts)?{ts,msg:m[2]}:null
+ }
+ function formatBackupStatus(log,nowMs=Date.now()){
+  const lines=Array.isArray(log)?log.map(x=>typeof x==='string'?x.trim():'').filter(Boolean):[]
+  if(!lines.length)return ''
+  const last=lines[lines.length-1],parsed=parseLogLine(last)
+  if(!parsed)return last
+  const age=fmtAge(nowMs-parsed.ts),msg=parsed.msg
+  if(/backup OK/i.test(msg)){
+   const snap=msg.match(/(\d+)\s+snapshots?/i)
+   if(snap){const n=Number(snap[1]);return `${age} · OK · ${n} snap${n===1?'':'s'}`}
+   return `${age} · OK`
+  }
+  if(/skipping backup/i.test(msg)){
+   let okAge=''
+   for(let k=lines.length-2;k>=0;k--){
+    const prev=parseLogLine(lines[k])
+    if(prev&&/backup OK/i.test(prev.msg)){okAge=fmtAge(nowMs-prev.ts);break}
+   }
+   return `${age} · Skipped${okAge?` · Last OK ${okAge}`:''}`
+  }
+  return `${age} · Issue`
+ }
  const fail=r=>str(r.error)||str(r.message)||lastLine(r.output)||(typeof r.exitCode==='number'?`Failed (exit ${r.exitCode})`:'Request failed')
  const tail=t=>{t=str(t);return t.length>8000?'…'+t.slice(-8000):t}
  async function refresh(s){try{await refreshOverview(s)}catch{render(s)}}
@@ -134,7 +168,8 @@ const {utilities,utilityAction}=(()=>{
  function services(s,g,gated){
   const list=containers(s),shown=u.all?list:KEY.map(n=>list.find(c=>c.name===n)).filter(Boolean)
   const busy=u.busy.get('backup'),hb=held('backup'),log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
-  const backupSub=busy||(u.notes.get('backup')?.ok?u.notes.get('backup').text:'')||(ready(s)?log[log.length-1]||'Restic snapshot':'Both computers need Work mode')
+  const backupSummary=formatBackupStatus(log)
+  const backupSub=busy||(u.notes.get('backup')?.ok?u.notes.get('backup').text:'')||(backupSummary||(ready(s)?'Restic snapshot':'Both computers need Work mode'))
   const running=list.filter(c=>c.state==='running').length
   const empty=!s.data?'Waiting for MiniDev status.':miniState(s)==='performance'?'Containers are paused in Performance Mode.':'No containers found.'
   return title('Services',b('refresh',u.busy.has('refresh')?'Refreshing…':'Refresh','replay','quiet',off(u.busy.has('refresh'))))+gated
@@ -542,5 +577,5 @@ const {utilities,utilityAction}=(()=>{
   }
  }
 
- return {utilities,utilityAction}
+ return {utilities,utilityAction,formatBackupStatus}
 })()

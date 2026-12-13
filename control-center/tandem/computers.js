@@ -42,8 +42,10 @@ const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k
 const leaveKey=i=>'burrow:end-on-leave:'+hostKey[i]
 const gb=v=>v>=2**40?(v/2**40).toFixed(1)+' TB':round(v/GiB)+' GB'
 const per=(v,k)=>Number.isFinite(v)?v/k:null
+const fmtRate=bps=>!Number.isFinite(bps)||bps<512?'0 KB/s':bps<1024?round(bps)+' B/s':bps<1048576?(bps/1024).toFixed(bps<10240?1:0)+' KB/s':(bps/1048576).toFixed(1)+' MB/s'
+const KEY_BOXES=['home-n8n','home-postgres','home-ollama','home-litellm','coolify-proxy']
 // Unknown is its own state: no data yet, or a probe failed. It never reads as on or off.
-function blank(i){return {known:false,up:false,mode:null,locked:null,starting:false,live:false,apollo:false,private:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','','']}}
+function blank(i){return {known:false,up:false,mode:null,locked:null,starting:false,live:false,apollo:false,private:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
 // The only seam between /api/overview and the views: everything renders from s.hosts.
 function derive(d,i){
  const h=blank(i)
@@ -66,15 +68,29 @@ function derive(d,i){
  const m=i?d.devHost:d.host,g=m?.gpu
  h.locked=m?.screen==='locked'?true:m?.screen==='unlocked'?false:null;h.starting=m?.screen==='starting'
  if(!m)return h
+ const diskAvail=Number.isFinite(m.diskC?.avail)?m.diskC.avail:null
+ const diskTotal=Number.isFinite(m.diskC?.total)?m.diskC.total:null
+ const diskPct=Number.isFinite(m.diskC?.pct)?round(m.diskC.pct):(Number.isFinite(m.diskC?.used)&&diskTotal>0?round(m.diskC.used/diskTotal*100):null)
+ const ramAvail=per(m.ram?.available,GiB)
+ const gpuUtil=g&&Number.isFinite(g.util_pct)?round(g.util_pct):null
+ const gpuPower=g&&Number.isFinite(g.power_w)?round(g.power_w):null
+ const vramFree=g&&Number.isFinite(g.vram_total_mib)&&Number.isFinite(g.vram_used_mib)?Math.max(0,(g.vram_total_mib-g.vram_used_mib)/1024):null
+ h.extra={ramAvail,diskAvail,diskTotal,diskPct,gpuUtil,gpuPower,vramFree}
+ h.net=m.net&&Number.isFinite(m.net.rxBytes)&&Number.isFinite(m.net.txBytes)?{rxBytes:m.net.rxBytes,txBytes:m.net.txBytes}:null
  h.now=[per(m.ram?.used,GiB),per(m.diskC?.used,GiB),g?per(g.temp,1):null,g?per(g.vram_used_mib,1024):null]
- h.caps=[per(m.ram?.total,GiB)||1,per(m.diskC?.total,GiB)||1,100,g?per(g.vram_total_mib,1024)||1:1]
- h.desc=[Number.isFinite(m.ram?.total)?gb(m.ram.total)+(i?' Windows':' WSL'):'',Number.isFinite(m.diskC?.total)?gb(m.diskC.total)+' total':'',g?String(g.name||'').replace(/^NVIDIA (GeForce )?/,''):'No GPU reading',g&&Number.isFinite(g.vram_total_mib)?gb(g.vram_total_mib*2**20)+' total':'']
+ h.caps=[per(m.ram?.total,GiB)||1,per(diskTotal,GiB)||1,100,g?per(g.vram_total_mib,1024)||1:1]
+ h.desc=[Number.isFinite(m.ram?.total)?gb(m.ram.total)+(i?' Windows':' WSL'):'',diskAvail!=null?gb(diskAvail)+' free':diskTotal!=null?gb(diskTotal)+' total':'',g?String(g.name||'').replace(/^NVIDIA (GeForce )?/,''):'No GPU reading',g&&Number.isFinite(g.vram_total_mib)?gb(g.vram_total_mib*2**20)+' total':'']
  return h
 }
-function fresh(id){return {id,local:{},data:null,hosts:[blank(0),blank(1)],power:[null,null],unconfirmed:[null,null],writing:[null,null,null],screenBusy:[null,null],ops:0,sel:0,metric:0,page:0,sub:null,history:[],t:0,epoch:0,values:[],last:0,visible:true,spin:0,tilt:-.22,roll:0,velocity:0,weights:[1,0,0,0],mouse:[0,0],lean:[0,0],slide:0,flip:0,connected:true,link:null,drag:null,freeze:null}}
+function fresh(id){return {id,local:{},data:null,hosts:[blank(0),blank(1)],power:[null,null],unconfirmed:[null,null],writing:[null,null,null],screenBusy:[null,null],netPrev:[null,null],netRate:[null,null],lastOkAt:0,refreshing:false,ops:0,sel:0,metric:0,page:0,sub:null,history:[],t:0,epoch:0,values:[],last:0,visible:true,spin:0,tilt:-.22,roll:0,velocity:0,weights:[1,0,0,0],mouse:[0,0],lean:[0,0],slide:0,flip:0,connected:true,link:null,drag:null,freeze:null}}
 const dot=h=>`<i class="dot ${!h.up?'off':h.live?'live':''}"></i>`
 const status=h=>h.power?(h.power==='power'?'Shutting down':'Restarting'):!h.known?(h.lost?'Unreachable':'Checking'):!h.up?'Offline':h.live?'Streaming':h.starting?'Starting':h.locked?'Locked':h.locked===false?'Unlocked':'Online'
-const stateLabel=(h,busy)=>`<span class="place">${dot(h)}${busy?(busy==='lock'?'Locking…':'Unlocking…'):status(h)}${!busy&&h.up&&h.locked&&h.live?' · Locked':''}${h.private?' · Private':''}</span>`
+function stateLabel(h,busy,compact=false){
+ const padlock=compact&&h.up&&!h.power&&!h.starting&&h.locked!=null
+ const main=busy?(busy==='lock'?'Locking…':'Unlocking…'):padlock?(h.live?'Streaming':''):status(h)
+ const parts=[main,(!busy&&!padlock&&h.up&&h.locked&&h.live)?'Locked':'',h.private?'Private':''].filter(Boolean)
+ return `<span class="place">${dot(h)}${parts.join(' · ')}</span>`
+}
 const title=(n,a='')=>`<div class="titleRow between" data-slot><h1>${n}</h1>${a}</div>`
 const row=(name,sub,tools)=>`<div class="line" data-slot><div class="stacked"><strong>${name}</strong><small>${sub}</small></div><div class="actions">${tools}</div></div>`
 function fit(c){
@@ -1045,7 +1061,7 @@ async function loadOverview(s){
   // One miss keeps the last state. Two in a row: no data at all, never stale numbers.
   if(s.fails<2){note(s);return}
   s.data=null
- }else{s.fails=0;s.problem=null;s.data=d}
+ }else{s.fails=0;s.problem=null;s.data=d;s.lastOkAt=Date.now()}
  const was=s.hosts.map(h=>h.up),at=performance.now()
  s.hosts=[0,1].map(i=>derive(failed?null:d,i))
  for(const i of [0,1]){
@@ -1054,9 +1070,23 @@ async function loadOverview(s){
   settle(s,i,failed)
   if(real&&!failed){
    const list=q.samples??=[]
-   list.push({at:Date.now()/1000,v:h.now.slice()})
+   list.push({at:Date.now()/1000,v:h.now.slice(),u:h.extra?.gpuUtil??null})
    while(list.length>1&&list[0].at<Date.now()/1000-HISTORY-30)list.shift()
-  }
+   const net=h.net
+   if(net){
+    const nowMs=Date.now(),prev=s.netPrev[i]
+    if(prev&&net.rxBytes>=prev.rx&&net.txBytes>=prev.tx){
+     const dt=(nowMs-prev.at)/1000
+     if(dt>0.5){
+      s.netRate[i]={rx:(net.rxBytes-prev.rx)/dt,tx:(net.txBytes-prev.tx)/dt}
+      s.netPrev[i]={rx:net.rxBytes,tx:net.txBytes,at:nowMs}
+     }
+    }else{
+     if(prev&&(net.rxBytes<prev.rx||net.txBytes<prev.tx))s.netRate[i]=null
+     s.netPrev[i]={rx:net.rxBytes,tx:net.txBytes,at:nowMs}
+    }
+   }else{s.netPrev[i]=null;s.netRate[i]=null}
+  }else if(!h.up){s.netPrev[i]=null;s.netRate[i]=null}
   if(h.up!==was[i]){
    q.event={at,from:powerFrame(q,was[i],at)}
    if(!h.up){q.inspect=-1;q.sample=null}
@@ -1067,12 +1097,40 @@ async function loadOverview(s){
  if(settledUI(s)){s.dirty=false;render(s)}
  else s.dirty=true
 }
+function healthIssues(s){
+ const issues=[],d=s.data
+ if((s.lastOkAt>0&&Date.now()-s.lastOkAt>45000)||s.fails>0)issues.push({kind:'stale',text:'Readings stale'})
+ if(d?.minidevMode?.state==='work'){
+  if(d.host?.cloudflaredActive===false)issues.push({kind:'service',text:'Cloudflared stopped'})
+  if(Array.isArray(d.containers)){
+   for(const c of d.containers)if(c&&KEY_BOXES.includes(c.name)&&c.state!=='running')issues.push({kind:'service',text:c.name+' stopped'})
+  }
+  if(d.coolify?.error)issues.push({kind:'service',text:'Coolify unreachable'})
+ }
+ const exp=d?.host?.tailscaleCertExpiry
+ if(typeof exp==='string'&&exp){
+  const ms=Date.parse(exp)
+  if(Number.isFinite(ms)){
+   const days=(ms-Date.now())/86400000
+   if(days<=0)issues.push({kind:'cert',text:'TLS cert expired'})
+   else if(days<14)issues.push({kind:'cert',text:'TLS cert expires in '+Math.max(1,Math.floor(days))+'d'})
+  }
+ }
+ return issues
+}
 function note(s){
- const el=one('.brand small',root)
- if(!el)return
- const text=s.fails?'Offline':s.data?'':'Connecting'
- if(el.textContent!==text)el.textContent=text
- el.title=s.problem||''
+ const btn=one('.statusRefresh',root)
+ if(!btn)return
+ const stale=s.lastOkAt>0&&Date.now()-s.lastOkAt>45000
+ const state=s.refreshing?'busy':s.fails?'offline':!s.data?'connecting':stale?'stale':'ok'
+ const text=state==='busy'?'Refreshing…':state==='offline'?'Offline · Retry':state==='connecting'?'Connecting…':state==='stale'?'Stale · Retry':'Sync'
+ const label=one('.statusText',btn)
+ if(label&&label.textContent!==text)label.textContent=text
+ btn.dataset.state=state
+ if(s.refreshing)btn.setAttribute('aria-busy','true')
+ else btn.removeAttribute('aria-busy')
+ btn.setAttribute('aria-label',state==='busy'?'Refreshing status':state==='ok'?'Refresh status':text)
+ btn.title=s.problem|| (state==='ok'?'Tap to refresh':'Tap to retry')
 }
 // A mounted stream is never re-rendered. Only its switches and dot follow the poll.
 function patchViewer(s){
@@ -1107,7 +1165,15 @@ const moving=s=>s.parts.some(q=>q.fly)||!!s.pick?.x
 function home(s){
  const k=s.spot,role=i=>k<0?'':i===k?'lead ':'aside '
  const pick=['Tandem',...pc].map((n,j)=>b('spot/'+(j-1),n,'','',press(k===j-1))).join('')
- return `<div class="home"><div class="viewpick" role="group" aria-label="Home view"><i class="thumb" aria-hidden="true"></i>${pick}</div><div class="stage"${k<0?'':' data-lead="'+k+'"'}>${[0,1].map(i=>unit(s,i).replace('class="unit ','class="unit '+role(i))).join('')}</div></div>`
+ const issues=healthIssues(s)
+ let banner=''
+ if(issues.length){
+  const summary=issues[0].text+(issues.length>1?` +${issues.length-1} more`:'')
+  const target=issues.some(x=>x.kind==='service')?'tab/1':issues.some(x=>x.kind==='stale')?'refresh-home':''
+  const inner=`<i class="healthDot" aria-hidden="true"></i><span>${html(summary)}</span>`
+  banner=target?b(target,inner,'','healthBanner'):`<div class="healthBanner" role="status">${inner}</div>`
+ }
+ return `<div class="home"><div class="viewpick" role="group" aria-label="Home view"><i class="thumb" aria-hidden="true"></i>${pick}</div>${banner}<div class="stage"${k<0?'':' data-lead="'+k+'"'}>${[0,1].map(i=>unit(s,i).replace('class="unit ','class="unit '+role(i))).join('')}</div></div>`
 }
 function pickStep(s,dt){
  const el=one('.viewpick',s.root)
@@ -1202,16 +1268,16 @@ function hold(op,i,label,cls=''){
  return `<button class="hold ${cls}" data-hold="${op}/${i}" aria-label="${name}" title="${name}" ${op==='cycle'?studies[active].power[0]?.via==='cycle'&&'disabled'||'':studies[active].power[i]||!studies[active].hosts[i].up?'disabled':''}><span class="cap">${svg('on')}<span class="sec"></span></span>${op==='cycle'?'<span class="inline">Cuts MiniDev power</span>':''}<svg class="ring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" pathLength="100"/></svg></button>`
 }
 function device(s){
- return `<header><span class="brand">${iconMark}Burrow<small aria-live="polite"></small></span>${!platform?nav(s):''}<div class="headtools">${ib('signout','exit','Sign out')}</div></header>
+ return `<header><span class="brand">${iconMark}Burrow${b('refresh-home','<i class="statusDot" aria-hidden="true"></i>'+svg('replay')+'<span class="statusText"></span>','','statusRefresh','aria-live="polite" aria-label="Refresh status"')}</span>${!platform?nav(s):''}<div class="headtools">${ib('signout','exit','Sign out')}</div></header>
  <div class="scroll"></div>${platform?`<footer>${nav(s)}${plugShown(s)?hold('cycle',0,'Emergency power cut for MiniDev via smart plug','plug'):''}</footer>`:''}`
 }
 function metrics(s,i){
  let m=s.hosts[i],p=s.parts[i]
  if(!m.up)return `<div class="sleep"><strong>${offText(s,i)}</strong>${i&&m.known&&!s.power[i]?b('wake/1','Wake Dev','on','mainact'):''}</div>`
- return `<div class="readings">${abbr.map((n,j)=>b('metric/'+i+'/'+j,`<span>${j===1?'SSD C:':n}</span><strong><span data-v="${i}-${j}"></span><em>${units[j]}</em></strong><canvas data-bar="${j}"></canvas><small>${description(i,j)}</small>`,'','meter m'+j,press(p.inspect===j))).join('')}</div>`
+ return `<div class="readings">${abbr.map((n,j)=>b('metric/'+i+'/'+j,`<span>${j===1?'SSD C:':n}</span><strong><span data-v="${i}-${j}"></span><em>${units[j]}</em>${j===2?`<em class="gpuUtil" data-u="${i}" hidden></em>`:''}</strong><canvas data-bar="${j}"></canvas><small>${description(i,j)}</small>`,'','meter m'+j,press(p.inspect===j))).join('')}</div>`
 }
 function graph(s,i,j){
- return `<div class="plot"><div class="between"><div><strong>${labels[j]}</strong> <small>${description(i,j)}</small></div>${s.parts[i].inspect!==-1?ib('shut/'+i,'close','Close inspection'):''}</div><canvas class="trace" data-plot="${j}" tabindex="0" role="slider" aria-label="${pc[i]} ${labels[j]} history" aria-valuemin="0" aria-valuemax="60"></canvas><div class="between"><small>${HISTORY/60} min ago</small><strong class="sample"></strong><small>Now</small></div></div>`
+ return `<div class="plot"><div class="between"><div><strong>${labels[j]}</strong> <small>${description(i,j)}</small></div>${s.parts[i].inspect!==-1?ib('shut/'+i,'close','Close inspection'):''}</div><div class="plotStats" data-stats="${i}-${j}" hidden></div><canvas class="trace" data-plot="${j}" tabindex="0" role="slider" aria-label="${pc[i]} ${labels[j]} history" aria-valuemin="0" aria-valuemax="60"></canvas><div class="between"><small>${HISTORY/60} min ago</small><strong class="sample"></strong><small>Now</small></div></div>`
 }
 function model(s,i){
  const h=s.hosts[i],q=s.parts[i]
@@ -1371,6 +1437,10 @@ function readings(s,el,i,dt,enter){
  for(const btn of bars){
   const bar=one('canvas',btn),j=+bar.dataset.bar,node=one('[data-v]',btn),v=q.values[j],txt=format(v,j)
   if(node.textContent!==txt){node.textContent=txt;node.nextElementSibling.hidden=v==null}
+  if(j===2){
+   const uEl=one('[data-u]',btn),u=m.extra?.gpuUtil,uTxt=u!=null&&v!=null?u+'%':''
+   if(uEl){if(uEl.textContent!==uTxt)uEl.textContent=uTxt;uEl.hidden=!uTxt}
+  }
   if(!bar.clientWidth||q.inspect>=0)continue
   meterTrace(bar,q,i,j,t,enter*q.energy.meters[j],now)
  }
@@ -1430,9 +1500,35 @@ function drawHistory(c,q,i,t,enter,ink,id){
  }
  const [g,w,h]=fit(c)
  if(w<14||h<12)return
- const end=c._sample?.at??t
- if(!c._sample||!c._frozen||c._frozen.at!==end)c._frozen={at:end,source:(q.samples||[]).concat({at:t,v:q.values||[]})}
+ const end=c._sample?.at??t,host=studies[active].hosts[i]
+ if(!c._sample||!c._frozen||c._frozen.at!==end)c._frozen={at:end,source:(q.samples||[]).concat({at:t,v:q.values||[],u:host?.extra?.gpuUtil??null})}
  const samples=c._frozen.source.filter(p=>p.v[j]!=null)
+ const statsEl=one('.plotStats',c.parentElement)
+ if(statsEl){
+  const vals=samples.map(p=>p.v[j]).filter(v=>v!=null&&isFinite(v))
+  const peak=vals.length?Math.max(...vals):null,avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null
+  const ex=host?.extra||{}
+  const items=[]
+  if(j===0||j===3){
+   if(peak!=null)items.push(`Peak ${format(peak,j)} GB`)
+   if(avg!=null)items.push(`Avg ${format(avg,j)} GB`)
+   const free=j===0?ex.ramAvail:ex.vramFree
+   if(free!=null)items.push(`${format(free,j)} GB free`)
+  }else if(j===1){
+   if(ex.diskPct!=null)items.push(`${ex.diskPct}% used`)
+   if(ex.diskAvail!=null)items.push(`${gb(ex.diskAvail)} free`)
+   if(ex.diskTotal!=null)items.push(`${gb(ex.diskTotal)} total`)
+  }else if(j===2){
+   if(peak!=null)items.push(`Peak ${format(peak,2)}°C`)
+   const uVals=samples.map(p=>p.u).filter(v=>v!=null&&isFinite(v))
+   if(ex.gpuUtil!=null)items.push(`Load ${ex.gpuUtil}%`)
+   else if(uVals.length)items.push(`Load ${round(uVals.reduce((a,b)=>a+b,0)/uVals.length)}%`)
+   if(ex.gpuPower!=null)items.push(`${ex.gpuPower} W`)
+   else if(uVals.length>1)items.push(`Avg ${round(uVals.reduce((a,b)=>a+b,0)/uVals.length)}%`)
+  }
+  const markup=items.map(x=>`<span>${html(x)}</span>`).join('')
+  if(statsEl._last!==markup){statsEl._last=markup;statsEl.innerHTML=markup;statsEl.hidden=!items.length}
+ }
  const display=one('.sample',c.parentElement)
  if(!samples.length){g.clearRect(0,0,w,h);if(display)display.textContent='n/a';return}
  // The left edge is the oldest real sample, never an invented one.
@@ -1522,12 +1618,13 @@ function screenControl(s,i,compact){
  const locked=busy?busy==='unlock':h.locked
  const verb=locked?'Unlock':'Lock'
  const state=busy?verb.toLowerCase()+'ing':locked?'locked':'unlocked'
+ const stateText=busy?(busy==='lock'?'Locking':'Unlocking'):locked?'Locked':'Unlocked'
  const label=pc[i]+' screen '+state+(busy?'':'. '+verb)
  const glyph=`<span class="screenGlyph" aria-hidden="true"><svg viewBox="0 0 28 28">
  <path class="shackle" d="M8 14V9a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
  <rect x="4" y="12" width="19" height="14" rx="4" fill="currentColor"/>
  <path d="M13.5 18v3" stroke="#12202d" stroke-width="2.6" stroke-linecap="round"/></svg></span>`
- const body=compact?glyph:glyph+`<span class="screenText">Screen <strong>${state}${busy?'…':''}</strong></span><span class="screenVerb">${busy?'':verb}</span>`
+ const body=compact?glyph:glyph+`<span class="screenText">Screen <strong>${stateText}${busy?'…':''}</strong></span><span class="screenVerb">${busy?'':verb}</span>`
  return b('lock/'+i+'/'+verb.toLowerCase(),body,'',compact?'screenKey compactKey':'screenKey fullKey',
   `data-screen="${locked?'locked':'unlocked'}" aria-label="${label}" title="${label}" ${busy?'disabled aria-busy="true"':''}`)
 }
@@ -1540,7 +1637,7 @@ function syncScreen(s,i,accepted=false){
   group.innerHTML=screenControl(s,i,group.classList.contains('compactControl'))
  }
  const place=one('.identify .place,.focustop .place',unit)
- if(place)place.outerHTML=stateLabel(s.hosts[i],s.screenBusy[i])
+ if(place)place.outerHTML=stateLabel(s.hosts[i],s.screenBusy[i],!!place.closest('.identify'))
 }
 async function setScreen(s,i,action){
  const code='lock/'+i+'/'+action
@@ -1566,19 +1663,21 @@ async function setScreen(s,i,action){
 }
 function nameplate(s,i){
  const h=s.hosts[i]
- return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h,s.screenBusy[i])}<span class="compactControl" data-screen-control aria-live="polite">${screenControl(s,i,true)}</span></div></div>`
-}
-function automatic(s,i,short=false){
- const m=s.hosts[i]
- return b('auto/'+i,`<span class="lever"></span><span class="switchLabel">${short?'Auto-login once':m.auto?'Armed':'Off'}</span>`,'','auto',`${press(m.auto)} aria-label="${pc[i]} auto-login on next boot only" ${m.autoKnown?'':'disabled'}`)
+ return `<div class="plate">${b('focus/'+i,`<span>${pc[i]}${svg('enlarge')}</span>`,'','identity','aria-label="Focus on '+pc[i]+'"')}<div class="identify">${stateLabel(h,s.screenBusy[i],true)}<span class="compactControl" data-screen-control aria-live="polite">${screenControl(s,i,true)}</span></div></div>`
 }
 function streamControl(s,i){
- const m=s.hosts[i]
- return b('play/'+i,m.live?'View':window.burrowDevice==='mac'?'Web stream':'Stream','start','mainact',!m.up||m.mode?'disabled':'aria-label="'+(m.live?'View':'Start')+' '+pc[i]+' web stream"')+(m.live?ib('end/'+i,'stop','End '+pc[i]+' stream','risk'):'')
+ const m=s.hosts[i],disabled=!m.up||!!m.mode
+ if(m.live){
+  const open=b('play/'+i,'<span class="streamDot" aria-hidden="true"></span><span>Connected</span>','','mainact streamMain',`${disabled?'disabled ':''}aria-label="Open ${pc[i]} web stream"`)
+  const stop=b('end/'+i,'End','stop','risk streamEnd',`aria-label="End ${pc[i]} stream"`)
+  return `<div class="streamCtrl isLive">${open}<span class="streamSep" aria-hidden="true"></span>${stop}</div>`
+ }
+ const idle=window.burrowDevice==='mac'||!platform?'Web stream':'Stream'
+ return `<div class="streamCtrl">${b('play/'+i,idle,'start','mainact streamMain',`${disabled?'disabled ':''}aria-label="Start ${pc[i]} web stream"`)}</div>`
 }
 function play(s,i){
  const m=s.hosts[i]
- return `<div class="play">${m.up?(m.mode?b('mode/'+i+'/0','Resume Work','replay','quiet'):streamControl(s,i)):''}${automatic(s,i,true)}</div>`
+ return `<div class="play">${m.up?(m.mode?b('mode/'+i+'/0','Resume Work','replay','quiet'):streamControl(s,i)):''}</div>`
 }
 function unit(s,i){
  const p=s.parts[i],h=s.hosts[i],detail=p.inspect>=0&&h.up
@@ -1626,20 +1725,22 @@ function systemSettings(s){
  const plug=!i&&!platform&&plugShown(s)?`<div class="settingLine plugLine"><small class="risk">Emergency only. Cuts MiniDev power via the smart plug. Unsaved work is lost.</small></div><div class="pcKeys plugKeys">${powerKey('cycle',0,'Power cut')}</div>`:''
  const powerArea=`<div class="powerZone"><div class="settingLine"><h3>Power</h3><small>${Date.now()-(s.unconfirmed[i]?.at??-1e9)<15*60e3?`Could not confirm the ${s.unconfirmed[i].op==='power'?'shutdown':'restart'}`:waiting||!h.up?'':'Hold 1.2 s · save your work first'}</small></div><div class="pcKeys">${power}${h.up?powerKey('power',i,'Shut down'):''}</div>${plug}</div>`
  const auto=settingSwitch('auto/'+i,'Auto-login on next boot',h.auto,!h.autoKnown,press(h.auto))
- if(!h.up)return `<div class="sleepState"><h3>${offText(s,i)}</h3><p>${!h.autoKnown?'':h.auto?'Auto-login is set for the next boot.':'The next boot will stop at the lock screen.'}</p></div>${h.known?`<div class="pcAccess">${auto}</div>`:''}${powerArea}`
+ const issues=!i?healthIssues(s):[]
+ const healthHtml=issues.length?`<div class="healthList" role="status">${issues.map(x=>`<span>${html(x.text)}</span>`).join('')}</div>`:''
+ if(!h.up)return `<div class="sleepState"><h3>${offText(s,i)}</h3><p>${!h.autoKnown?'':h.auto?'Auto-login is set for the next boot.':'The next boot will stop at the lock screen.'}</p></div>${healthHtml}${h.known?`<div class="pcAccess">${auto}</div>`:''}${powerArea}`
+ const rate=s.netRate[i]
+ const netLine=h.net?`<div class="settingLine netLine"><span>Network</span><small class="netReadout">${rate?`↓ ${fmtRate(rate.rx)} · ↑ ${fmtRate(rate.tx)}`:'Measuring…'}</small></div>`:''
  return `<div class="pcMode"><div class="settingLine"><h3>Mode</h3></div>${rocker(s,i)}<p class="effect" aria-live="polite" data-effect="${services}">${h.mode?services+' paused':''}</p></div>
- <div class="pcAccess"><div class="settingLine screenLine" data-screen-control aria-live="polite">${screenControl(s,i,false)}</div>
- ${auto}</div>
+ ${healthHtml}<div class="pcAccess"><div class="settingLine screenLine" data-screen-control aria-live="polite">${screenControl(s,i,false)}</div>
+ ${auto}${netLine}</div>
  ${powerArea}`
 }
 function streamSettings(s){
  const i=s.sel,h=s.hosts[i],disabled=!h.up||!!h.mode
  const state=!h.up?'Offline':h.mode?'Paused':h.live?'Streaming':h.apollo?'Running':'Stopped'
- const start=b('play/'+i,h.live?'View':'Web stream','start','mainact',disabled?'disabled':'')
- const end=h.live?b('end/'+i,'End','stop','risk'):''
  const moon=nativeButton(i)
  const message=moon?(i?'Moonlight connects to Dev and can wake it.':'Moonlight connects to MiniDev in fullscreen.'):h.mode?'Switch to Work mode to stream.':!h.up?`Start ${pc[i]} to stream.`:h.private?'Monitors and local input turn off.':'Web streaming turns off the monitors.'
- return `<div class="pcMode"><div class="pcKeys playerKeys">${start}${end}${moon}</div><p class="effect">${message}</p></div>
+ return `<div class="pcMode"><div class="pcKeys playerKeys">${streamControl(s,i)}${moon}</div><p class="effect">${message}</p></div>
  <div class="pcAccess">${settingSwitch('private/'+i,'Private mode',h.private,!h.up)}
  ${platform?'':settingSwitch('leave/'+i,'End stream when I leave',h.leave)}</div>
  <div class="serviceZone"><div class="settingLine"><div>Apollo <small>${state}</small></div><div class="inlineTools">${i?b('apollo/1',h.apollo?'Stop':'Start','',h.apollo?'quiet stopAction':'quiet',disabled||h.live?'disabled':''):''}${b('link/Apollo','Settings','out','quiet',disabled?'disabled':'')}</div></div>
@@ -1751,7 +1852,7 @@ function leaveSessions(s,all=false){
 // Starts the Desktop session first when it is not streaming: joining a cold session shows only the bridge background.
 async function startStream(s,i,button){
  const live=s.hosts[i].live,code=button.dataset.do
- const done=pending(s,button,live?'Opening…':'Starting…')
+ const done=pending(s,button,live?'Opening…':'Connecting…')
  let r=live?{ok:true}:await post('/api/stream/launch',{host:hostKey[i]})
  if(r.ok&&!live)await new Promise(f=>setTimeout(f,2000))
  const t=r.ok?await bridgeTargets():null
@@ -1809,7 +1910,7 @@ function act(s,code,button){
  const h=s.hosts[i],q=s.parts[i]
  const confirmed=!!button&&armedControl?.button===button
  disarmControl()
- if(s.page&&!['tab','home','cycle','signout'].includes(op))return utilityAction(s,code,button,confirmed)
+ if(s.page&&!['tab','home','cycle','signout','refresh-home'].includes(op))return utilityAction(s,code,button,confirmed)
  const host=hostKey[i]
  // One write per PC at a time, across focus changes and navigation. A pending restart or shutdown blocks
  // every other write to that PC; only the emergency plug stays usable while MiniDev is unresponsive.
@@ -1841,6 +1942,10 @@ function act(s,code,button){
   if(!plugShown(s)||s.power[0]?.via==='cycle')return
   return powerAction(s,0,'cycle',button)
  case 'tab':case 'home':root(i||0);return render(s,true)
+ case 'refresh-home':
+  if(s.refreshing)return
+  s.refreshing=true;note(s)
+  return refreshOverview(s).finally(()=>{s.refreshing=false;note(s)})
  case 'back':case 'close':
   if(s.watch){leaveSessions(s);return resume(s)}
   s.sub=s.history.pop()||null

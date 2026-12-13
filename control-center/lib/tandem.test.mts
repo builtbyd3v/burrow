@@ -110,4 +110,29 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
+// Real tandem assets compile cleanly without </script or <!-- and formatBackupStatus covers backup log states.
+const realAssets = await loadTandem();
+const realScript = buildScript(config, realAssets.utilities, realAssets.computers);
+ok(renderShell(realAssets.shell, realScript, NONCE).includes("formatBackupStatus"));
+
+const formatBackupStatus = new Function("document", `${realAssets.utilities}\nreturn formatBackupStatus;`)(
+  { addEventListener() {} },
+) as (log: unknown, nowMs?: number) => string;
+const nowMs = Date.parse("2026-12-12T12:00:00Z");
+eq(formatBackupStatus([], nowMs), "");
+eq(formatBackupStatus(["2026-12-12T11:59:30Z backup OK (12 snapshots)"], nowMs), "<1m ago · OK · 12 snaps");
+eq(formatBackupStatus(["2026-12-12T11:48:00Z backup OK (1 snapshot)"], nowMs), "12m ago · OK · 1 snap");
+eq(formatBackupStatus(["2026-12-12T09:00:00Z backup OK"], nowMs), "3h ago · OK");
+eq(
+  formatBackupStatus(
+    ["2026-12-08T12:00:00Z backup OK (5 snapshots)", "2026-12-12T11:40:00Z Dev offline; skipping backup"],
+    nowMs,
+  ),
+  "20m ago · Skipped · Last OK 4d ago",
+);
+eq(formatBackupStatus(["2026-12-12T11:40:00Z skipping backup"], nowMs), "20m ago · Skipped");
+eq(formatBackupStatus(["2026-12-12T10:00:00Z restic failed with exit 1"], nowMs), "2h ago · Issue");
+eq(formatBackupStatus(["raw line without timestamp"], nowMs), "raw line without timestamp");
+eq(formatBackupStatus(["2026-99-99T00:00:00Z invalid date"], nowMs), "2026-99-99T00:00:00Z invalid date");
+
 console.log("tandem tests passed");

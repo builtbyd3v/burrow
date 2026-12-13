@@ -24,7 +24,15 @@ export type ScreenState = "locked" | "unlocked" | "starting";
 export type HostMetrics = {
   ram: { total: number; used: number; available: number };
   diskC: { total: number; used: number; avail: number; pct: number };
-  gpu: { name: string; temp: number; vram_used_mib: number; vram_total_mib: number } | null;
+  gpu: {
+    name: string;
+    temp: number;
+    vram_used_mib: number;
+    vram_total_mib: number;
+    util_pct?: number | null;
+    power_w?: number | null;
+  } | null;
+  net?: { rxBytes: number; txBytes: number } | null;
   uptimeSec: number;
   cloudflaredActive: boolean;
   tailscaleCertExpiry: string | null;
