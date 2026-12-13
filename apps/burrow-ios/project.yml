@@ -9,6 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: Burrow
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -33,4 +35,4 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BURROW_IOS_BUNDLE_ID)
-        INFOPLIST_KEY_BurrowControlCenterURL: $(BURROW_CONTROL_CENTER_URL)
+        INFOPLIST_FILE: Info.plist   # custom keys; INFOPLIST_KEY_* drops keys Xcode does not know

@@ -40,47 +40,28 @@ struct BurrowApp: App {
 struct RootView: View {
     @ObservedObject var store: BurrowStore
     @StateObject private var controller = WebController()
-    @State private var showPowerSheet = false
+    @State private var showSetup = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Color.burrowBg.ignoresSafeArea()
 
+            // Inside the safe area, so the page footer and the plug share one coordinate space.
             ControlCenterWebView(store: store, controller: controller)
-                .ignoresSafeArea(edges: .bottom)
 
             if let offlineMsg = controller.offlineError {
-                OfflineView(
-                    message: offlineMsg,
-                    onRetry: { controller.reload(forceAuth: true) },
-                    onPowerCycle: { showPowerSheet = true }
-                )
-                .transition(.opacity)
+                OfflineView(message: offlineMsg, onRetry: { controller.reload(forceAuth: true) }, onSetup: { showSetup = true })
+                    .transition(.opacity)
             }
 
-            Button {
-                showPowerSheet = true
-            } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.burrowFg)
-                    .frame(width: 44, height: 44)
-                    .background(Color.burrowSurface.opacity(0.94), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-            }
-            .accessibilityLabel("MiniDev Power Controls")
-            .padding(.trailing, 18)
-            .padding(.bottom, 18)
+            // Above the offline view on purpose: the plug is the way back when MiniDev is down.
+            PlugButton(store: store, onSetup: { showSetup = true })
+                .padding(.trailing, 18)
+                .padding(.bottom, 18)
         }
-        .sheet(isPresented: $showPowerSheet) {
-            PowerSheet(store: store, onReload: {
-                showPowerSheet = false
-                controller.reload(forceAuth: true)
-            })
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showSetup) {
+            PlugSetupView(store: store)
+                .preferredColorScheme(.dark)
         }
     }
 }
@@ -88,7 +69,7 @@ struct RootView: View {
 private struct OfflineView: View {
     let message: String
     let onRetry: () -> Void
-    let onPowerCycle: () -> Void
+    let onSetup: () -> Void
 
     var body: some View {
         ZStack {
@@ -117,14 +98,13 @@ private struct OfflineView: View {
                             .frame(height: 44)
                             .background(Color.burrowAccent, in: Capsule())
                     }
-                    Button(action: onPowerCycle) {
-                        Label("Power-Cycle", systemImage: "power")
-                            .font(.subheadline.weight(.semibold))
+                    Button(action: onSetup) {
+                        Label("Plug Setup", systemImage: "gearshape")
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.burrowFg)
-                            .frame(maxWidth: .infinity)
                             .frame(height: 44)
+                            .padding(.horizontal, 16)
                             .background(Color.burrowRaised, in: Capsule())
-                            .overlay(Capsule().stroke(Color.burrowWarn.opacity(0.4), lineWidth: 1))
                     }
                 }
                 .padding(.top, 4)
@@ -134,177 +114,180 @@ private struct OfflineView: View {
     }
 }
 
-private struct PowerSheet: View {
+/// MiniDev smart plug: the one emergency power control. Voice Monkey is called from the phone, so it works while
+/// MiniDev is offline. Hold for 2 s to fire; lifting early aborts. A tap only shows the warning. No sheet, no menu.
+@MainActor
+private struct PlugButton: View {
     @ObservedObject var store: BurrowStore
-    let onReload: () -> Void
+    let onSetup: () -> Void
+    @State private var pressing = false
+    @State private var pressStart = Date.distantPast
+    @State private var progress: CGFloat = 0
+    @State private var note: String?
+    @State private var noteTask: Task<Void, Never>?
 
-    @State private var confirmCycle = false
-    @State private var showConfig = false
+    private static let hold = 2.0
+    private static let warning = "Hold 2 s to cut MiniDev power. Database writes in progress can be lost. Release to cancel."
+    private static let notSetUp = "Plug not set up: no Voice Monkey token and device ID in this iPhone's Keychain."
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 10) {   // bottom: the plug never moves when the warning appears
+            if let text = pressing ? (store.plugConfigured ? Self.warning : Self.notSetUp) : note {
+                Text(text)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.burrowFg)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.burrowSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.burrowWarn.opacity(0.5), lineWidth: 1))
+                    .frame(maxWidth: 240, alignment: .trailing)
+                    .accessibilityHidden(true)   // VoiceOver hears the hint and announcements instead
+                    .transition(.opacity)
+            }
+            if !store.plugConfigured {
+                Button(action: onSetup) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.burrowFg)
+                        .frame(width: 44, height: 44)
+                        .background(Color.burrowSurface.opacity(0.94), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                }
+                .accessibilityLabel("Plug Setup")
+            } else {
+                emergencySwitch
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: pressing)
+        .animation(.easeOut(duration: 0.15), value: note)
+    }
+
+    private var emergencySwitch: some View {
+        ZStack {
+            Circle().fill(Color.burrowSurface.opacity(0.94))
+            Circle().stroke(Color.burrowWarn.opacity(0.45), lineWidth: 1)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(Color.burrowBad, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            if store.plugBusy {
+                ProgressView().tint(Color.burrowFg)
+            } else {
+                Image(systemName: "power")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.burrowFg)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+        .contentShape(Circle())
+        .onLongPressGesture(minimumDuration: Self.hold, maximumDistance: 30, perform: { fire() }, onPressingChanged: { pressed($0) })
+        .allowsHitTesting(!store.plugBusy)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Emergency MiniDev power cut")
+        .accessibilityValue(store.plugBusy ? "Sending" : (store.plugConfigured ? "" : "Not set up"))
+        .accessibilityHint("Double-tap and hold for 2 seconds. Cuts MiniDev power; database writes in progress can be lost. Lift to cancel.")
+        .accessibilityAction(named: "Plug Setup", onSetup)   // opens settings only; never fires the plug
+    }
+
+    private func pressed(_ down: Bool) {
+        pressing = down
+        if down {
+            pressStart = Date()
+            noteTask?.cancel()
+            note = nil
+            guard store.plugConfigured else { return }
+            announce("Keep holding to cut MiniDev power. Lift to cancel.")
+            withAnimation(.linear(duration: Self.hold)) { progress = 1 }
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
+        // A full hold is fire()'s to report, whichever of the two callbacks SwiftUI sends first.
+        guard Date().timeIntervalSince(pressStart) < Self.hold - 0.1 else { return }
+        show(store.plugConfigured ? "Not sent. " + Self.warning : Self.notSetUp)
+        announce(store.plugConfigured ? "Cancelled. MiniDev power was not cut." : Self.notSetUp)
+    }
+
+    private func fire() {
+        guard store.plugConfigured else { return show(Self.notSetUp) }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        Task {
+            await store.triggerPlugCycle()
+            let message = store.plugResult?.message ?? "No response from Voice Monkey."
+            show(message)
+            announce(message)
+        }
+    }
+
+    private func show(_ text: String) {
+        note = text
+        noteTask?.cancel()
+        noteTask = Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            note = nil
+        }
+    }
+
+    private func announce(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
+}
+
+/// Full-page Voice Monkey setup, reached on purpose (gear, offline screen, or the plug's "Plug Setup" action).
+/// Saving never fires the plug. Builds made with --no-secrets use the existing Keychain entries.
+private struct PlugSetupView: View {
+    @ObservedObject var store: BurrowStore
+    @Environment(\.dismiss) private var dismiss
     @State private var draftToken = ""
     @State private var draftDevice = ""
-    @State private var savedBanner = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("MiniDev Smart Plug")
-                            .font(.headline)
-                            .foregroundStyle(Color.burrowFg)
-                        Text("Runs directly from your iPhone via Voice Monkey + Alexa, even when MiniDev is powered off.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.burrowMuted)
-
-                        if !store.plugConfigured {
-                            Text("Voice Monkey v3 token and trigger device ID are not configured yet.")
-                                .font(.footnote)
-                                .foregroundStyle(Color.burrowWarn)
-                        }
-
-                        if confirmCycle {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Cut MiniDev power for 5 s and reboot?")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Color.burrowFg)
-                                HStack(spacing: 10) {
-                                    Button {
-                                        Task {
-                                            await store.triggerPlugCycle()
-                                            confirmCycle = false
-                                        }
-                                    } label: {
-                                        Text(store.plugBusy ? "Sending…" : "Confirm Cycle")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(Color.burrowOnAccent)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: 40)
-                                            .background(Color.burrowWarn, in: Capsule())
-                                    }
-                                    .disabled(store.plugBusy)
-
-                                    Button {
-                                        confirmCycle = false
-                                    } label: {
-                                        Text("Cancel")
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(Color.burrowMuted)
-                                            .frame(height: 40)
-                                            .padding(.horizontal, 18)
-                                            .background(Color.burrowRaised, in: Capsule())
-                                    }
-                                    .disabled(store.plugBusy)
-                                }
-                            }
-                            .padding(14)
-                            .background(Color.burrowRaised, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.burrowWarn.opacity(0.4), lineWidth: 1))
-                        } else {
-                            Button {
-                                if store.plugConfigured {
-                                    confirmCycle = true
-                                } else {
-                                    showConfig = true
-                                }
-                            } label: {
-                                Label("Power-Cycle MiniDev", systemImage: "power")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(store.plugConfigured ? Color.burrowOnAccent : Color.burrowMuted)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 44)
-                                    .background(store.plugConfigured ? Color.burrowWarn : Color.burrowRaised, in: Capsule())
-                            }
-                            .disabled(store.plugBusy)
-                        }
-
-                        if let result = store.plugResult {
-                            HStack(spacing: 8) {
-                                Image(systemName: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(result.ok ? Color.burrowOk : Color.burrowBad)
-                                Text(result.message)
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(result.ok ? Color.burrowOk : Color.burrowBad)
-                            }
-                            .padding(.top, 2)
-                        }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("The MiniDev smart plug runs from this iPhone through Voice Monkey and Alexa, even when MiniDev is off.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.burrowMuted)
+                    SecureField("API Token (app.voicemonkey.io/tokens)", text: $draftToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Color.burrowSurface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    TextField("Routine Trigger Device ID", text: $draftDevice)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Color.burrowSurface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    Button {
+                        store.saveVoiceMonkey(token: draftToken, device: draftDevice)
+                        dismiss()
+                    } label: {
+                        Text("Save to Keychain")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.burrowOnAccent)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Color.burrowAccent, in: Capsule())
                     }
-                    .padding(16)
-                    .background(Color.burrowSurface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
-
-                    HStack(spacing: 10) {
-                        Button(action: onReload) {
-                            Label("Reload Dashboard", systemImage: "arrow.clockwise")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.burrowFg)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 42)
-                                .background(Color.burrowSurface, in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
-                        }
-                        Button {
-                            withAnimation(.easeOut(duration: 0.2)) { showConfig.toggle() }
-                        } label: {
-                            Label("Plug Setup", systemImage: "slider.horizontal.3")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.burrowMuted)
-                                .frame(height: 42)
-                                .padding(.horizontal, 16)
-                                .background(Color.burrowSurface, in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
-                        }
-                    }
-
-                    if showConfig {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Voice Monkey v3 Credentials")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.burrowFg)
-                            SecureField("API Token (app.voicemonkey.io/tokens)", text: $draftToken)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(12)
-                                .background(Color.burrowBg, in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
-                            TextField("Routine Trigger Device ID", text: $draftDevice)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(12)
-                                .background(Color.burrowBg, in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
-                            Button {
-                                store.saveVoiceMonkey(token: draftToken, device: draftDevice)
-                                savedBanner = true
-                                showConfig = false
-                            } label: {
-                                Text("Save to Keychain")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.burrowOnAccent)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 42)
-                                    .background(Color.burrowAccent, in: Capsule())
-                            }
-                        }
-                        .padding(16)
-                        .background(Color.burrowSurface, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
-                    }
-
-                    if savedBanner {
-                        Text("Saved Voice Monkey credentials to iOS Keychain.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.burrowOk)
-                    }
+                    .padding(.top, 4)
                 }
                 .padding(18)
             }
             .background(Color.burrowBg.ignoresSafeArea())
-            .navigationTitle("Burrow")
+            .navigationTitle("Plug Setup")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
             .onAppear {
                 draftToken = store.voiceMonkeyToken
                 draftDevice = store.voiceMonkeyDevice
-                if !store.plugConfigured { showConfig = true }
             }
         }
     }
@@ -361,6 +344,10 @@ private struct ControlCenterWebView: UIViewRepresentable {
         cfg.websiteDataStore = .default()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []   // the web stream's video starts without a second tap
+        // The page reads window.burrowDevice to fit the layout and hide Mac-only controls.
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
+        cfg.userContentController.addUserScript(WKUserScript(source: "window.burrowDevice = '\(device)';",
+                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
         let bg = UIColor(red: 10 / 255, green: 10 / 255, blue: 10 / 255, alpha: 1)
@@ -412,14 +399,14 @@ private struct ControlCenterWebView: UIViewRepresentable {
             decisionHandler(route(url) ? .allow : .cancel)
         }
 
-        // window.open: the web stream (MiniDev :3050) gets a full-screen in-app view that shares cookies, so its login
-        // carries over. Everything else loads in place or goes to Safari.
+        // window.open: the bridge's stream page (MiniDev :3050/stream.html) gets a full-screen in-app view that shares
+        // cookies, so its login carries over. Everything else (Bridge home, Apollo, services) loads in place or goes to Safari.
         @MainActor
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard let url = action.request.url else { return nil }
             if url.scheme == "https" && url.host == store.controlCenterURL.host && url.port == 3050,
-               var top = webView.window?.rootViewController {
+               url.path == "/stream.html", var top = webView.window?.rootViewController {
                 while let next = top.presentedViewController { top = next }
                 let stream = WebStreamController(configuration: configuration)
                 top.present(stream, animated: true)

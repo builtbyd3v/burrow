@@ -27,9 +27,10 @@ func isControlCenter(_ url: URL) -> Bool {
     url.scheme == "https" && url.host == controlCenter.host && (url.port == nil || url.port == 443)
 }
 
-/// The moonlight-web bridge on MiniDev (Tailscale Serve :3050). Its stream page opens with window.open.
+/// The moonlight-web bridge's stream page on MiniDev (Tailscale Serve :3050), opened with window.open.
+/// Only stream.html gets an in-app window; any other bridge URL (its home page link) opens in the default browser.
 func isWebStream(_ url: URL) -> Bool {
-    url.scheme == "https" && url.host == controlCenter.host && url.port == 3050
+    url.scheme == "https" && url.host == controlCenter.host && url.port == 3050 && url.path == "/stream.html"
 }
 
 /// Spawns a fixed executable with fixed argv (no shell), appending output to ~/Library/Logs/Burrow.log.
@@ -91,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()   // persistent cookies: the Control Center session survives relaunch
         config.preferences.isElementFullscreenEnabled = true   // the web stream's fullscreen button
+        // The page reads window.burrowDevice to show Mac-only controls (burrow:// Moonlight launch).
+        config.userContentController.addUserScript(WKUserScript(source: "window.burrowDevice = 'mac';",
+                                                                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -167,6 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         runBurrowStream(args)
     }
 
+    private func fromControlCenter(_ action: WKNavigationAction) -> Bool {
+        guard let frame = action.sourceFrame as WKFrameInfo?, frame.isMainFrame,
+              let source = frame.request.url else { return false }
+        return isControlCenter(source)
+    }
+
     // One routing rule for every navigation: burrow:// -> native, Control Center -> in app, the rest -> default browser.
     // A web page may trigger burrow:// only from a main-frame navigation; only http(s) leaves the app.
     func route(_ url: URL, mainFrame: Bool) -> Bool {
@@ -182,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         // Sub-frame loads (embeds) are left alone unless they try a burrow:// link.
         if action.targetFrame?.isMainFrame == false && url.scheme?.lowercased() != "burrow" { return decisionHandler(.allow) }
-        decisionHandler(route(url, mainFrame: action.targetFrame?.isMainFrame == true) ? .allow : .cancel)
+        decisionHandler(route(url, mainFrame: action.targetFrame?.isMainFrame == true && fromControlCenter(action)) ? .allow : .cancel)
     }
 
     // target=_blank and window.open: never a second window, except the web stream, which gets its own Burrow window.
@@ -191,6 +201,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
         if isWebStream(url) { return openStreamWindow(configuration) }
+        // A target=_blank burrow:// link has no target frame; accept it only when the main frame opened it.
+        if url.scheme?.lowercased() == "burrow" {
+            if fromControlCenter(action) { handleBurrow(url) }
+            return nil
+        }
         if route(url, mainFrame: action.targetFrame?.isMainFrame == true) { webView.load(action.request) }
         return nil
     }

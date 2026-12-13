@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # build-burrow-ios: build, sign, install, and launch apps/burrow-ios on a plugged-in iPhone.
-# Usage: build-burrow-ios [--device <UDID|CoreDeviceID>] [--no-install] [--no-launch]
+# Usage: build-burrow-ios [--device <UDID|CoreDeviceID>] [--no-install] [--no-launch] [--no-secrets]
+#   --no-secrets  bundle no credentials: the app keeps using the password and plug creds already in the iPhone's
+#                 Keychain (in-place upgrade). Clean build, so no secrets file from an earlier build stays in the app.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")/../../apps/burrow-ios" && pwd)"
@@ -12,12 +14,14 @@ TEAM_ID="${BURROW_IOS_TEAM_ID:-}"
 DEVICE_ID=""
 DO_INSTALL=1
 DO_LAUNCH=1
+NO_SECRETS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --device) DEVICE_ID="$2"; shift 2 ;;
     --no-install) DO_INSTALL=0; DO_LAUNCH=0; shift ;;
     --no-launch) DO_LAUNCH=0; shift ;;
+    --no-secrets) NO_SECRETS=1; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -55,6 +59,14 @@ PY
 fi
 
 SECRETS_FILE="$SRC/Resources/local-secrets.json"
+if [[ $NO_SECRETS -eq 1 ]]; then
+  # Never delete a file we did not write: stop instead, so it cannot ride along into this build.
+  if [[ -e $SECRETS_FILE ]]; then
+    echo "Refusing --no-secrets build: $SECRETS_FILE exists. Move it out of $SRC/Resources first." >&2
+    exit 1
+  fi
+  echo "Bundled secrets: none (--no-secrets)"
+else
 mkdir -p "$SRC/Resources"
 cleanup() { rm -f "$SECRETS_FILE"; }
 trap cleanup EXIT
@@ -87,11 +99,14 @@ print("Bundled secrets: password=%dch, vm_token=%dch, vm_device=%dch" % (
     len(payload["password"]), len(payload["voiceMonkeyToken"]), len(payload["voiceMonkeyDevice"])
 ))
 ' "$HOST" "$SECRETS_FILE"
+fi
 
 swift "$SRC/make-icon.swift" "$SRC/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 (cd "$SRC" && xcodegen generate --quiet)
 
 BUILD_DIR="$SRC/build"
+ACTIONS=(build)
+[[ $NO_SECRETS -eq 1 ]] && ACTIONS=(clean build)   # incremental builds keep resources removed since the last build
 xcodebuild \
   -project "$SRC/Burrow.xcodeproj" \
   -scheme Burrow \
@@ -102,12 +117,26 @@ xcodebuild \
   DEVELOPMENT_TEAM="$TEAM_ID" \
   BURROW_IOS_BUNDLE_ID="$BUNDLE_ID" \
   BURROW_CONTROL_CENTER_URL="https://$HOST" \
-  build
+  "${ACTIONS[@]}"
 
 APP_PATH="$BUILD_DIR/Build/Products/Release-iphoneos/Burrow.app"
 if [[ ! -d $APP_PATH ]]; then
   echo "Expected built app at $APP_PATH" >&2
   exit 1
+fi
+
+# The app reads its server URL from Info.plist once no secrets file is bundled: prove the keys made it in.
+PLIST="$APP_PATH/Info.plist"
+for key in BurrowControlCenterURL CFBundleShortVersionString CFBundleVersion; do
+  val="$(/usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" 2>/dev/null || true)"
+  if [[ -z $val ]]; then echo "Built Info.plist has no $key" >&2; exit 1; fi
+  echo "$key=$val"
+done
+if [[ "$(/usr/libexec/PlistBuddy -c "Print :BurrowControlCenterURL" "$PLIST")" != "https://$HOST" ]]; then
+  echo "BurrowControlCenterURL is not https://$HOST" >&2; exit 1
+fi
+if [[ $NO_SECRETS -eq 1 && -e $APP_PATH/local-secrets.json ]]; then
+  echo "local-secrets.json is inside $APP_PATH despite --no-secrets" >&2; exit 1
 fi
 
 echo "Built $APP_PATH (bundle: $BUNDLE_ID, team: $TEAM_ID)"
