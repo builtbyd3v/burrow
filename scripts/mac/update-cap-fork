@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# update-cap-fork: keep /Applications/Cap.app on the latest builtbyd3v/Cap release, re-signed with this Mac's identity.
+# Usage: update-cap-fork [--dry-run] [--force] | --status | --install-agent | --uninstall-agent
+# Test overrides: CAP_API_URL, CAP_INSTALL_DIR, CAP_CACHE_DIR, CAP_DATA_DIR, CAP_LAUNCHCTL.
+set -euo pipefail
+
+API="${CAP_API_URL:-https://api.github.com/repos/builtbyd3v/Cap/releases/latest}"
+DIR="${CAP_INSTALL_DIR:-/Applications}"
+APP="$DIR/Cap.app"
+CACHE="${CAP_CACHE_DIR:-$HOME/Library/Caches/com.burrow.update-cap-fork}"
+DATA="${CAP_DATA_DIR:-$HOME/Library/Application Support/so.cap.desktop}"
+LABEL=com.burrow.update-cap-fork
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LAUNCHCTL="${CAP_LAUNCHCTL:-launchctl}"
+MARKER=Contents/Resources/cap-fork-release.txt
+
+log() { echo "$(date '+%F %T') $*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+installed_tag() { if [[ -f "$APP/$MARKER" ]]; then tr -d '[:space:]' < "$APP/$MARKER"; else echo stock; fi; }
+installed_version() { plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist" 2>/dev/null || echo none; }
+app_running() { pgrep -f "^$APP/Contents/MacOS/Cap( |\$)" >/dev/null; }
+
+# Lock files stay behind when Cap is idle, so look for activity instead.
+recording() {
+  if pgrep -x cap-muxer >/dev/null; then return 0; fi
+  [[ -d "$DATA/recordings" ]] || return 1
+  if [[ -n "$(find "$DATA/recordings" -type f ! -name '*.lock' -mmin -2 2>/dev/null)" ]]; then return 0; fi
+  # A paused recording writes nothing but keeps its segment files open.
+  local open; open="$(lsof -c Cap -Fn 2>/dev/null || true)"
+  [[ $open == *"$DATA/recordings/"*.cap/content/* ]]
+}
+
+# Best effort, once per tag: tell MiniDev which build this Mac runs.
+report() {
+  local tag=$1 json b64
+  [[ $DIR == /Applications ]] || return 0
+  [[ "$(cat "$CACHE/reported-tag" 2>/dev/null || true)" != "$tag" ]] || return 0
+  json="{\"tag\":\"$tag\",\"version\":\"$(installed_version | tr -cd 'A-Za-z0-9._+-')\",\"updatedAt\":\"$(date -u +%FT%TZ)\"}"
+  b64="$(printf "mkdir -p ~/cloud/state && echo '%s' > ~/cloud/state/cap-mac.json\n" "$json" | base64 | tr -d '\n')"
+  if ssh -o ConnectTimeout=3 -o BatchMode=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 minidev \
+      "wsl -d Ubuntu-24.04 -e bash -lc \"echo $b64 | base64 -d | bash\"" </dev/null >/dev/null 2>&1; then
+    echo "$tag" > "$CACHE/reported-tag"
+  else
+    log "MiniDev not reachable, will report $tag next run"
+  fi
+}
+
+# Sign inside-out: loose Mach-O files, then nested bundles, then the app itself.
+sign_app() {
+  local app=$1 ent=$2 id=$3 f kind main
+  main="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
+  local sign=(codesign --force --options runtime --sign "$id")
+  while IFS= read -r -d '' f; do
+    [[ $f != "$main" ]] || continue
+    kind="$(file -b "$f")"
+    case "$kind" in
+      *Mach-O*executable*) "${sign[@]}" --entitlements "$ent" "$f" || return 1 ;;
+      *Mach-O*) "${sign[@]}" "$f" || return 1 ;;
+    esac
+  done < <(find "$app/Contents" -type f -print0)
+  while IFS= read -r -d '' f; do
+    "${sign[@]}" "$f" || return 1
+  done < <(find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' \) -print0)
+  "${sign[@]}" --entitlements "$ent" "$app" && codesign --verify --deep --strict "$app"
+}
+
+swap() {  # $1 = signed app; keeps the old one as Cap.app.prev
+  local new="$DIR/.Cap.app.new" prev="$DIR/Cap.app.prev" old="$DIR/.Cap.app.prev.old"
+  rm -rf "$new"; mv "$1" "$new"
+  trap '' INT TERM HUP
+  if [[ -e $old && ! -e $prev ]]; then mv "$old" "$prev"; fi
+  if [[ -e $APP ]]; then
+    rm -rf "$old"
+    if [[ -e $prev ]]; then mv "$prev" "$old"; fi
+    if ! mv "$APP" "$prev"; then
+      if [[ -e $old ]]; then mv "$old" "$prev"; fi
+      die "could not move $APP aside"
+    fi
+  fi
+  if ! mv "$new" "$APP"; then
+    if [[ -e $prev ]]; then mv "$prev" "$APP"; fi
+    if [[ -e $old ]]; then mv "$old" "$prev"; fi
+    rm -rf "$new"
+    die "swap failed, previous app restored"
+  fi
+  rm -rf "$old"
+  trap - INT TERM HUP
+}
+
+agent() {
+  local self=$0 link="$HOME/.local/bin/update-cap-fork" domain; domain="gui/$(id -u)"
+  "$LAUNCHCTL" bootout "$domain/$LABEL" >/dev/null 2>&1 || true
+  if [[ $1 == uninstall ]]; then rm -f "$PLIST"; log "removed $LABEL"; return; fi
+  self="$(cd "$(dirname "$self")" && pwd -P)/$(basename "$self")"
+  if [[ -L $link && $link -ef $self ]]; then self=$link; fi
+  mkdir -p "$(dirname "$PLIST")" "$HOME/Library/Logs"
+  cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$self</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>15</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/update-cap-fork.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/update-cap-fork.log</string>
+</dict>
+</plist>
+EOF
+  "$LAUNCHCTL" bootstrap "$domain" "$PLIST"
+  log "installed $LABEL -> $self (daily 09:15)"
+}
+
+DRY=0 FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY=1 ;;
+    --force) FORCE=1 ;;
+    --status)
+      echo "version: $(installed_version)"
+      echo "fork tag: $(installed_tag)"
+      if "$LAUNCHCTL" print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then echo "agent: loaded"; else echo "agent: not loaded"; fi
+      exit 0 ;;
+    --install-agent) agent install; exit 0 ;;
+    --uninstall-agent) agent uninstall; exit 0 ;;
+    *) die "unknown option: $arg" ;;
+  esac
+done
+
+# --- check (keep this cheap: one curl, two greps) ---
+auth=""
+if [[ -n ${GITHUB_TOKEN:-} && $API == https://api.github.com/* ]]; then auth="Authorization: Bearer $GITHUB_TOKEN"; fi
+# Header goes through stdin so the token never shows in `ps`.
+if ! JSON="$(printf '%s\n' "$auth" | curl -fsSL --connect-timeout 5 --max-time 20 -H @- "$API")"; then
+  log "no release available (offline, or none published yet)"; exit 0
+fi
+TAG="$(printf '%s' "$JSON" | grep -oE '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
+[[ $TAG =~ ^[A-Za-z0-9._-]+$ ]] || die "bad or missing tag_name"
+HAVE="$(installed_tag)"
+
+if [[ $HAVE == "$TAG" && $FORCE == 0 ]]; then
+  log "up to date ($TAG)"
+  if [[ $DRY == 0 ]]; then mkdir -p "$CACHE"; report "$TAG"; fi
+  exit 0
+fi
+
+asset() { printf '%s' "$JSON" | grep -oE "\"browser_download_url\": *\"[^\"]*/${1//./\\.}\"" | head -1 | cut -d'"' -f4 || true; }
+TAR_URL="$(asset Cap-arm64.tar.gz)"
+SUM_URL="$(asset Cap-arm64.tar.gz.sha256)"
+ENT_URL="$(asset Entitlements.plist)"
+[[ -n $TAR_URL && -n $SUM_URL && -n $ENT_URL ]] || die "release $TAG is missing assets"
+
+ID="${CAP_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning | grep 'Apple Development' | head -1 | awk '{print $2}' || true)}"
+
+if [[ $DRY == 1 ]]; then
+  log "update: $HAVE -> $TAG"
+  echo "signing identity: ${ID:-NONE FOUND}"
+  if recording; then echo "recording: yes, would defer"; exit 0; else echo "recording: no"; fi
+  echo "would download: $TAR_URL, $SUM_URL, $ENT_URL"
+  echo "would verify SHA-256, extract, mark $TAG, re-sign and verify"
+  if app_running; then echo "would quit Cap, then relaunch it"; fi
+  echo "would swap into $APP (old app kept as $DIR/Cap.app.prev)"
+  exit 0
+fi
+
+# --- update ---
+if recording; then log "Cap is recording, deferring $TAG"; exit 0; fi
+[[ -n $ID ]] || die "no Apple Development signing identity (set CAP_SIGNING_IDENTITY)"
+mkdir -p "$CACHE"
+if ! shlock -f "$CACHE/lock" -p $$; then log "another run is active"; exit 0; fi
+TMP=""
+trap 'rm -rf ${TMP:+"$TMP"} "$CACHE/lock"' EXIT
+TMP="$(mktemp -d)"
+
+log "updating $HAVE -> $TAG"
+get() { curl -fsSL --connect-timeout 10 --max-time 900 -o "$TMP/$2" "$1" || die "download failed: $2"; }
+get "$TAR_URL" Cap-arm64.tar.gz
+get "$SUM_URL" sum
+get "$ENT_URL" Entitlements.plist
+(cd "$TMP" && printf '%s  Cap-arm64.tar.gz\n' "$(awk 'NR==1{print $1}' sum)" | shasum -a 256 -c - >/dev/null) || die "checksum mismatch"
+mkdir "$TMP/x"; tar -xzf "$TMP/Cap-arm64.tar.gz" -C "$TMP/x"
+NEW="$TMP/x/Cap.app"
+[[ -d $NEW ]] || die "archive has no Cap.app"
+# Both writes must happen before signing, or they break the seal.
+mkdir -p "$NEW/Contents/Resources"; echo "$TAG" > "$NEW/$MARKER"
+xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
+sign_app "$NEW" "$TMP/Entitlements.plist" "$ID" 2>"$TMP/sign.log" || { cat "$TMP/sign.log" >&2; die "signing or verification failed, $APP untouched"; }
+
+# Recheck: the download took a while.
+if recording; then log "Cap is recording, deferring $TAG"; exit 0; fi
+WAS_RUNNING=0
+if app_running; then
+  WAS_RUNNING=1
+  osascript -e 'with timeout of 10 seconds' -e 'tell application id "so.cap.desktop" to quit' -e 'end timeout' >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do app_running || break; sleep 1; done
+  if app_running; then die "Cap did not quit, deferring $TAG"; fi
+fi
+swap "$NEW"
+log "installed $TAG"
+if [[ $WAS_RUNNING == 1 ]]; then open "$APP" || log "relaunch failed"; fi
+report "$TAG"
