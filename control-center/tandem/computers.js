@@ -1047,18 +1047,19 @@ function refreshOverview(s){
  polling=loadOverview(s).finally(()=>{polling=null;if(pollAgain){pollAgain=false;refreshOverview(s)}})
  return polling
 }
-// Light Dev check every 5 s (/api/dev-state: power + lock, about 0.3 s), between the 15 s overviews.
-// Skipped while an overview runs: that answer carries the same fields.
+// Light Dev check every 5 s (/api/dev-state: power + lock), between the 15 s overviews. It also runs while a
+// slow overview is in flight (docker stats or a dropped network can hold one for up to 30 s); loadOverview keeps
+// the newer of the two answers.
 let devPolling=false
 async function loadDevState(s){
- if(devPolling||polling||!s.data)return
+ if(devPolling||!s.data)return
  devPolling=true
  const started=revision
  try{
   const res=await fetch('/api/dev-state',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout?.(10000)})
   if(res.status===401){location.replace('/');return}
   const d=res.ok?await res.json():null
-  if(!d||typeof d!=='object'||started!==revision||polling||!s.data)return
+  if(!d||typeof d!=='object'||started!==revision||!s.data)return
   s.devState={dev:d.dev,screen:d.screen,at:Date.now()}
   applyDev(s)
  }catch{}finally{devPolling=false}
