@@ -2,22 +2,58 @@
 #   unlock : (default) read the PIN from stdin and type it into LogonUI. Prints Signed in. or Already signed in.
 #   lock   : lock the signed-in user's screen (LockWorkStation, run in their session by a one-shot task). Prints Locked. or Already locked.
 #   status : locked while LogonUI.exe runs, unlocked when a user is signed in, else starting (fresh boot).
+#   op-unlock : read the PIN from stdin and start the 1Password step below on its own. unlock starts it after typing the PIN.
 #   system / worker : internal stages, run by the one-shot BurrowSignin task.
+#   op-system / op-worker : internal stages of the 1Password step, run by the BurrowOnePassword task. Detached: for up to
+#     2 min after sign-in it waits for 1Password's lock screen with its Windows Hello prompt, types the same PIN once, then
+#     closes the 1Password window (like its X), so 1Password keeps running in the tray. Never types into any other window.
 # How: SSH runs in session 0 and cannot reach the lock screen. A one-shot SYSTEM task copies its own token into the
 # console session and starts the worker on the WinSta0\Winlogon desktop, where SendInput reaches LogonUI.
 # The PIN never touches a command line: stdin -> SYSTEM-only file in C:\ProgramData\Burrow\signin -> worker, deleted in finally.
 # Run elevated (the dev-win / minidev-win SSH sessions are). Copy with: scp burrow-signin.ps1 <host>:burrow-signin.ps1
-param([ValidateSet('unlock', 'lock', 'status', 'system', 'worker')][string]$Action = 'unlock')
+param([ValidateSet('unlock', 'lock', 'status', 'op-unlock', 'system', 'worker', 'op-system', 'op-worker')][string]$Action = 'unlock')
 $ErrorActionPreference = 'Stop'
 $dir = 'C:\ProgramData\Burrow\signin'
 $pinFile = "$dir\pin"
+$opPinFile = "$dir\op-pin"
 $log = "$dir\signin.log"
 $task = 'BurrowSignin'
 $lockTask = 'BurrowLock'
+$opTask = 'BurrowOnePassword'
 function Test-Locked { [bool](Get-Process LogonUI -ErrorAction SilentlyContinue) }
 function Write-Log($m) { Add-Content $log "$(Get-Date -Format s) [$Action] $m" }
 $system = [Security.Principal.SecurityIdentifier]'S-1-5-18'
 $admins = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
+function Read-Pin {
+  $p = [Console]::In.ReadToEnd().Trim()
+  if ($p -notmatch '^[0-9]{4,}$') { Write-Error 'PIN on stdin must be 4 or more digits.'; exit 2 }
+  $p
+}
+# Directory: SYSTEM and Administrators only. PIN file: SYSTEM only, set at create time so no readable window exists.
+function Write-Secret($path, $pin) {
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $da = New-Object Security.AccessControl.DirectorySecurity
+  $da.SetAccessRuleProtection($true, $false)
+  foreach ($s in $system, $admins) { $da.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($s, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }
+  Set-Acl $dir $da
+  $fa = New-Object Security.AccessControl.FileSecurity
+  $fa.SetAccessRuleProtection($true, $false)
+  $fa.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($system, 'FullControl', 'Allow')))
+  Remove-Item $path -Force -ErrorAction SilentlyContinue
+  $f = [IO.File]::Create($path, 64, [IO.FileOptions]::None, $fa)
+  try { $b = [Text.Encoding]::ASCII.GetBytes($pin); $f.Write($b, 0, $b.Length) } finally { $f.Dispose() }
+}
+# Fire and forget: the task outlives this SSH call. The task holds no secret; op-worker deletes op-pin on read.
+function Start-OnePassword($pin) {
+  Write-Secret $opPinFile $pin
+  $act = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action op-system"
+  $who = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+  $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
+  try {
+    Register-ScheduledTask -TaskName $opTask -Action $act -Principal $who -Settings $set -Force | Out-Null
+    Start-ScheduledTask -TaskName $opTask
+  } catch { Remove-Item $opPinFile -Force -ErrorAction SilentlyContinue; throw }
+}
 
 switch ($Action) {
   'status' { if (Test-Locked) { 'locked' } elseif ((Get-CimInstance Win32_ComputerSystem).UserName) { 'unlocked' } else { 'starting' } }
@@ -26,22 +62,9 @@ switch ($Action) {
       if ((Get-CimInstance Win32_ComputerSystem).UserName) { 'Already signed in.'; return }
       Write-Error 'Logon screen is not up yet (no LogonUI, nobody signed in).'; exit 3
     }
-    $pin = [Console]::In.ReadToEnd().Trim()
-    if ($pin -notmatch '^[0-9]{4,}$') { Write-Error 'PIN on stdin must be 4 or more digits.'; exit 2 }
-    # Directory: SYSTEM and Administrators only. PIN file: SYSTEM only, set at create time so no readable window exists.
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    $da = New-Object Security.AccessControl.DirectorySecurity
-    $da.SetAccessRuleProtection($true, $false)
-    foreach ($s in $system, $admins) { $da.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($s, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))) }
-    Set-Acl $dir $da
-    $fa = New-Object Security.AccessControl.FileSecurity
-    $fa.SetAccessRuleProtection($true, $false)
-    $fa.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($system, 'FullControl', 'Allow')))
+    $pin = Read-Pin
     try {
-      Remove-Item $pinFile -Force -ErrorAction SilentlyContinue
-      $f = [IO.File]::Create($pinFile, 64, [IO.FileOptions]::None, $fa)
-      try { $b = [Text.Encoding]::ASCII.GetBytes($pin); $f.Write($b, 0, $b.Length) } finally { $f.Dispose() }
-      $pin = $null
+      Write-Secret $pinFile $pin
       $act = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action system"
       $who = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
       Register-ScheduledTask -TaskName $task -Action $act -Principal $who -Force | Out-Null
@@ -51,11 +74,17 @@ switch ($Action) {
       $end = (Get-Date).AddSeconds(8)
       while ((Test-Locked) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }
       if (Test-Locked) { Write-Error "Still locked after typing the PIN. Worker log: $log"; exit 1 }
+      try { Start-OnePassword $pin } catch { Write-Log "1Password step not started: $_" }
       'Signed in.'
     } finally {
       Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
       Remove-Item $pinFile -Force -ErrorAction SilentlyContinue
     }
+  }
+  'op-unlock' {
+    if (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Error 'Nobody is signed in.'; exit 3 }
+    Start-OnePassword (Read-Pin)
+    'Started the 1Password unlock. Log: ' + $log
   }
   'lock' {
     if (Test-Locked) { 'Already locked.'; return }
@@ -74,8 +103,10 @@ switch ($Action) {
     if (-not (Test-Locked)) { Write-Error 'Screen did not lock.'; exit 1 }
     'Locked.'
   }
-  'system' {
-    # SYSTEM in session 0: start the worker as SYSTEM in the console session, on the Winlogon desktop.
+  { $_ -in 'system', 'op-system' } {
+    # SYSTEM in session 0: start the worker as SYSTEM in the console session. The PIN worker goes on the Winlogon
+    # desktop (LogonUI), the 1Password worker on Default (the signed-in desktop).
+    $op = $Action -eq 'op-system'
     try {
       Add-Type -TypeDefinition @'
 using System;
@@ -97,7 +128,7 @@ public static class BurrowSpawn {
     IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref SI si, out PI pi);
   [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int priv, bool enable, bool thread, out bool was);
   static void Check(bool ok, string what) { if (!ok) throw new Exception(what + " failed: " + Marshal.GetLastWin32Error()); }
-  public static string Run(string app, string cmd) {
+  public static string Run(string app, string cmd, string desktop, uint waitMs) {
     bool was;
     foreach (int p in new[] { 3, 5, 7 }) RtlAdjustPrivilege(p, true, false, out was);   // AssignPrimaryToken, IncreaseQuota, Tcb
     uint session = WTSGetActiveConsoleSessionId();
@@ -105,19 +136,20 @@ public static class BurrowSpawn {
     Check(OpenProcessToken(GetCurrentProcess(), 0x2000000, out tok), "OpenProcessToken");                    // MAXIMUM_ALLOWED
     Check(DuplicateTokenEx(tok, 0x2000000, IntPtr.Zero, 2, 1, out dup), "DuplicateTokenEx");                // impersonation level, primary token
     Check(SetTokenInformation(dup, 12, ref session, 4), "SetTokenInformation(TokenSessionId)");
-    var si = new SI { cb = Marshal.SizeOf(typeof(SI)), desktop = "WinSta0\\Winlogon" };
+    var si = new SI { cb = Marshal.SizeOf(typeof(SI)), desktop = desktop };
     PI pi;
     Check(CreateProcessAsUser(dup, app, new StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi), "CreateProcessAsUser");   // CREATE_NO_WINDOW
     uint code = 259;
-    if (WaitForSingleObject(pi.proc, 40000) == 0) GetExitCodeProcess(pi.proc, out code);
+    if (WaitForSingleObject(pi.proc, waitMs) == 0) GetExitCodeProcess(pi.proc, out code);
     CloseHandle(pi.proc); CloseHandle(pi.thread); CloseHandle(dup); CloseHandle(tok);
     return "session " + session + ", worker exit " + code;
   }
 }
 '@
       $ps = "$PSHOME\powershell.exe"
-      Write-Log ([BurrowSpawn]::Run($ps, "`"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action worker"))
-    } catch { Write-Log "error: $_" } finally { Remove-Item $pinFile -Force -ErrorAction SilentlyContinue }
+      $stage, $desk, $wait = if ($op) { 'op-worker', 'WinSta0\Default', 180000 } else { 'worker', 'WinSta0\Winlogon', 40000 }
+      Write-Log ([BurrowSpawn]::Run($ps, "`"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action $stage", $desk, $wait))
+    } catch { Write-Log "error: $_" } finally { Remove-Item ($(if ($op) { $opPinFile } else { $pinFile })) -Force -ErrorAction SilentlyContinue }
   }
   'worker' {
     # SYSTEM in the console session on the Winlogon desktop. Never logs the PIN.
@@ -181,5 +213,79 @@ public static class BurrowKeys {
 '@
       Write-Log ([BurrowKeys]::Run($pin))
     } catch { Write-Log "error: $_" } finally { Remove-Item $pinFile -Force -ErrorAction SilentlyContinue }
+  }
+  'op-worker' {
+    # SYSTEM in the console session on the Default desktop. Never logs the PIN.
+    try {
+      $pin = ([IO.File]::ReadAllText($opPinFile)).Trim()
+      Remove-Item $opPinFile -Force
+      Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class BurrowOnePassword {
+  [StructLayout(LayoutKind.Sequential)] struct KI { public ushort vk, scan; public uint flags, time; public IntPtr extra; long pad; }   // pad: INPUT is sized by MOUSEINPUT, its largest member
+  [StructLayout(LayoutKind.Sequential)] struct IN { public uint type; public KI ki; }
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, IN[] inputs, int size);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  static string Title(IntPtr h) { var b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
+  static string Proc(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
+  // First visible top-level window of that process whose title passes the test.
+  static IntPtr Find(string proc, Func<string, bool> title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { if (IsWindowVisible(h) && Proc(h) == proc && title(Title(h))) { found = h; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
+  static IntPtr Lock() { return Find("1Password", t => t.StartsWith("Lock Screen") && t.EndsWith("1Password")); }
+  static IntPtr App() { return Find("1Password", t => t.EndsWith("1Password")); }
+  static IntPtr Hello() { return Find("CredentialUIBroker", t => t == "Windows Security"); }
+  static void Key(ushort vk, uint up) {
+    ushort sc = (ushort)MapVirtualKey(vk, 0);
+    SendInput(1, new[] { new IN { type = 1, ki = new KI { vk = vk, scan = sc, flags = up } } }, Marshal.SizeOf(typeof(IN)));
+  }
+  static void Tap(ushort vk) { Key(vk, 0); Thread.Sleep(30); Key(vk, 2); Thread.Sleep(60); }   // KEYEVENTF_KEYUP = 2
+  public static string Run(string pin, int waitS) {
+    IntPtr lockWin = IntPtr.Zero, hello = IntPtr.Zero;
+    var end = DateTime.UtcNow.AddSeconds(waitS);
+    for (;;) {
+      lockWin = Lock(); hello = Hello();
+      if (lockWin != IntPtr.Zero && hello != IntPtr.Zero) break;
+      IntPtr m = App();
+      if (m != IntPtr.Zero && lockWin == IntPtr.Zero) return "1Password already unlocked, nothing typed";
+      if (DateTime.UtcNow > end) return "no 1Password Windows Hello prompt within " + waitS + " s, nothing typed";
+      Thread.Sleep(500);
+    }
+    Thread.Sleep(1500);   // the prompt shows a spinner before the PIN box takes input
+    if (GetForegroundWindow() != hello) { Tap(0x12); SetForegroundWindow(hello); Thread.Sleep(300); }   // Alt lets SetForegroundWindow through
+    if (GetForegroundWindow() != hello) return "could not focus the Windows Hello prompt, nothing typed";
+    foreach (char c in pin) Tap((ushort)c);   // '0'..'9' are VK 0x30..0x39
+    var log = "typed the PIN";
+    Thread.Sleep(3000);   // Hello PIN submits itself on the last digit
+    if (IsWindow(hello) && IsWindowVisible(hello) && GetForegroundWindow() == hello) { Tap(0x0D); log += ", pressed Enter"; }
+    end = DateTime.UtcNow.AddSeconds(12);
+    while (Lock() != IntPtr.Zero && DateTime.UtcNow < end) Thread.Sleep(500);
+    if (Lock() != IntPtr.Zero) return log + ", 1Password still locked";
+    Thread.Sleep(1000);
+    IntPtr main = App();
+    if (main == IntPtr.Zero) return log + ", unlocked, no window to close";
+    PostMessage(main, 0x0010, IntPtr.Zero, IntPtr.Zero);   // WM_CLOSE, same as its X: 1Password stays in the tray
+    Thread.Sleep(2000);
+    return log + ", unlocked, closed the window (" + Process.GetProcessesByName("1Password").Length + " 1Password processes still running)";
+  }
+}
+'@
+      Write-Log ([BurrowOnePassword]::Run($pin, 120))
+    } catch { Write-Log "error: $_" } finally { Remove-Item $opPinFile -Force -ErrorAction SilentlyContinue }
   }
 }
