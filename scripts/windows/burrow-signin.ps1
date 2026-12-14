@@ -258,11 +258,12 @@ public static class BurrowOnePassword {
   public static string Run(string pin, int waitS) {
     IntPtr lockWin = IntPtr.Zero, hello = IntPtr.Zero;
     var end = DateTime.UtcNow.AddSeconds(waitS);
+    int unlockedPolls = 0;   // a window seen once may not have its Lock Screen title yet
     for (;;) {
       lockWin = Lock(); hello = Hello();
       if (lockWin != IntPtr.Zero && hello != IntPtr.Zero) break;
-      IntPtr m = App();
-      if (m != IntPtr.Zero && lockWin == IntPtr.Zero) return "1Password already unlocked, nothing typed";
+      unlockedPolls = App() != IntPtr.Zero && lockWin == IntPtr.Zero ? unlockedPolls + 1 : 0;
+      if (unlockedPolls >= 3) return "1Password already unlocked, nothing typed";
       if (DateTime.UtcNow > end) return "no 1Password Windows Hello prompt within " + waitS + " s, nothing typed";
       Thread.Sleep(500);
     }
