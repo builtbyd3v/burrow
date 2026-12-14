@@ -10,11 +10,10 @@ $task = 'BurrowTrayCleanup'
 $dir = 'C:\ProgramData\Burrow'
 $log = "$dir\tray-cleanup.log"
 
-# Full exe paths, so a generic name like HID.exe never matches another vendor's process.
+# Full exe paths, so a same-named exe from another vendor never matches.
 $targets = [ordered]@{
-  'G.Skill Trident Z Lighting' = 'C:\Program Files (x86)\G.SKILL\Trident Z Lighting Control\HID.exe'
-  'NZXT CAM'                   = 'C:\Program Files\NZXT CAM\NZXT CAM.exe'
-  'Riot Vanguard tray'         = 'C:\Program Files\Riot Vanguard\vgtray.exe'
+  'NZXT CAM'           = 'C:\Program Files\NZXT CAM\NZXT CAM.exe'
+  'Riot Vanguard tray' = 'C:\Program Files\Riot Vanguard\vgtray.exe'
 }
 
 function Write-Log($m) {
