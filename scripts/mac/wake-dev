@@ -9,7 +9,7 @@ Usage: wake-dev [--dry-run] [--no-wait]
 
 Wakes the Dev PC with a Wake-on-LAN magic packet sent from MiniDev
 (via minidev-docker over Tailscale, falling back to MiniDev's LAN address),
-retrying for up to 60s while MiniDev boots, then waits up to 90s for Dev's
+retrying for up to 60s while MiniDev boots, then waits up to 150s for Dev's
 Windows SSH (mainpc-ts). Never touches Dev's WSL2.
 
 LAN address: BURROW_MINIDEV_LAN in ~/.config/burrow/config.env, else the
@@ -45,7 +45,7 @@ LAN="${BURROW_MINIDEV_LAN:-$(ssh -G minidev | awk '$1=="hostname"{print $2}')}"
 if (( DRY )); then
   echo "[dry-run] ssh minidev-docker $CMD --dry-run"
   echo "[dry-run] on failure: LAN ${LAN:-none} (key alias $KEY_ALIAS), retry every 5s for up to ${SEND_FOR}s"
-  (( WAIT )) && echo "[dry-run] then poll 'ssh mainpc-ts \"echo ok\"' every 3s for up to 90s"
+  (( WAIT )) && echo "[dry-run] then poll 'ssh mainpc-ts \"echo ok\"' every 3s for up to 150s"
   exit 0
 fi
 
@@ -65,9 +65,9 @@ until "${SSH[@]}" minidev-docker "$CMD"; do
 done
 (( WAIT )) || exit 0
 
-echo "Waiting up to 90s for Dev (mainpc-ts)..."
+echo "Waiting up to 150s for Dev (mainpc-ts)..."
 SECONDS=0
-while (( SECONDS < 90 )); do
+while (( SECONDS < 150 )); do
   if ssh -o BatchMode=yes -o ConnectTimeout=2 mainpc-ts "echo ok" >/dev/null 2>&1; then
     echo "Dev is up (Windows SSH reachable)."
     if nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
@@ -79,5 +79,5 @@ while (( SECONDS < 90 )); do
   fi
   sleep 3
 done
-echo "Dev not reachable after 90s. Check BIOS WoL / power state." >&2
+echo "Dev not reachable after 150s. Check BIOS WoL / power state." >&2
 exit 1
