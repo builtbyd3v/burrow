@@ -8,8 +8,12 @@ usage() {
 Usage: wake-dev [--dry-run] [--no-wait]
 
 Wakes the Dev PC with a Wake-on-LAN magic packet sent from MiniDev
-(via minidev-docker, works on home LAN and over Tailscale), then waits up to 90s
-for Dev's Windows SSH (mainpc-ts). Never touches Dev's WSL2.
+(via minidev-docker over Tailscale, falling back to MiniDev's LAN address),
+retrying for up to 60s while MiniDev boots, then waits up to 90s for Dev's
+Windows SSH (mainpc-ts). Never touches Dev's WSL2.
+
+LAN address: BURROW_MINIDEV_LAN in ~/.config/burrow/config.env, else the
+HostName of the `minidev` ssh alias.
 
   --dry-run   Print what would run, send nothing
   --no-wait   Send the packet and exit
@@ -27,15 +31,38 @@ for a in "$@"; do
 done
 
 CMD="~/cloud/scripts/wake-dev.sh"
+SEND_FOR=60
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
+
+# LAN fallback reuses minidev-docker's user, port and key with the LAN address.
+# HostKeyAlias makes ssh check the key it already knows for the Tailscale name.
+TS_HOST=$(ssh -G minidev-docker | awk '$1=="hostname"{print $2}')
+TS_PORT=$(ssh -G minidev-docker | awk '$1=="port"{print $2}')
+LAN="${BURROW_MINIDEV_LAN:-$(ssh -G minidev | awk '$1=="hostname"{print $2}')}"
+[ "$TS_PORT" = 22 ] && KEY_ALIAS="$TS_HOST" || KEY_ALIAS="[$TS_HOST]:$TS_PORT"
+[ "$LAN" = "$TS_HOST" ] && LAN=""
 
 if (( DRY )); then
   echo "[dry-run] ssh minidev-docker $CMD --dry-run"
+  echo "[dry-run] on failure: LAN ${LAN:-none} (key alias $KEY_ALIAS), retry every 5s for up to ${SEND_FOR}s"
   (( WAIT )) && echo "[dry-run] then poll 'ssh mainpc-ts \"echo ok\"' every 3s for up to 90s"
   exit 0
 fi
 
 echo "Sending WoL for Dev from MiniDev Windows NIC..."
-ssh -o BatchMode=yes minidev-docker "$CMD"
+SECONDS=0
+until "${SSH[@]}" minidev-docker "$CMD"; do
+  echo "Tailscale ($TS_HOST) failed with exit $?." >&2
+  if [ -n "$LAN" ]; then
+    "${SSH[@]}" -o HostName="$LAN" -o HostKeyAlias="$KEY_ALIAS" minidev-docker "$CMD" && break
+    echo "LAN ($LAN) failed with exit $?." >&2
+  fi
+  if (( SECONDS >= SEND_FOR )); then
+    echo "Could not reach MiniDev for ${SEND_FOR}s. No wake packet sent." >&2
+    exit 1
+  fi
+  sleep 5
+done
 (( WAIT )) || exit 0
 
 echo "Waiting up to 90s for Dev (mainpc-ts)..."

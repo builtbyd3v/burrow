@@ -42,7 +42,7 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
 - **Dev (`ROG STRIX X870-F GAMING WIFI`, verified S5 cold boot)**:
   - BIOS `Advanced -> APM Configuration`: `ErP Ready = Disabled`, `Power On By PCI-E = Enabled`.
   - Windows Intel I226-V: `Wake on Magic Packet = Enabled`, `Wake On Magic Packet From S5 = Enabled`, `Energy Efficient Ethernet = Off`, `HiberbootEnabled = 0` (Fast Startup disabled).
-  - Sender: `scripts/minidev/wake-dev.sh` runs Windows PowerShell bound to MiniDev's physical LAN NIC and sends 102-byte magic packets to `<broadcast>:9`, `255.255.255.255:9`, and `<broadcast>:7` (avoids WSL2 mirrored-network broadcast drops). AM5 cold boot can exceed 60 s, so `wake-dev` waits up to 90 s.
+  - Sender: `scripts/minidev/wake-dev.sh` runs Windows PowerShell bound to MiniDev's physical LAN NIC and sends 102-byte magic packets to `<broadcast>:9`, `255.255.255.255:9`, and `<broadcast>:7` (avoids WSL2 mirrored-network broadcast drops). AM5 cold boot can exceed 60 s, so `wake-dev` waits up to 90 s. The Mac `wake-dev` retries reaching MiniDev for 60 s, over Tailscale and then the LAN address (`BURROW_MINIDEV_LAN`, else the `minidev` ssh alias), so a click during MiniDev boot or a Tailscale outage still sends the packet.
 - **MiniDev (`B550I AORUS PRO AX`)**:
   - BIOS `AC BACK = Always On`, plugged into a smart plug for hard cold-boot recovery if both PCs are off.
   - `wake-minidev` sends WoL from Dev Windows `:22` (safe in Performance Mode).
