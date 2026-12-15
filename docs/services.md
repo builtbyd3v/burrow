@@ -51,6 +51,13 @@
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
 - **Client (personal use)**: `opencode` v2.5.0 on Dev and MiniDev WSL2 (`~/.opencode/bin/opencode`). `~/.config/opencode/opencode.json` defines provider `dev-pc` -> `http://dev.tailnet.ts.net:8081/v1` with models `qwen4-35b-a3b` and `qwen4-uncensored`; T3 Code enables it via `providerInstances.opencode`. Mac Qwen models stay Mac-only (`127.0.0.1`).
 
+## Dust 3D (personal use, on demand)
+
+- **Dust on Dev** (Sandflow 3D-as-code, CC BY-NC weights): ComfyUI in `~/comfyui` (venv, torch cu130) + `custom_nodes/comfyui_dust`, model `dust-research-v1-9b_w4a8_gptq.safetensors`. systemd `comfyui-dust.service` (not enabled) serves `http://dev.tailnet.ts.net:8188` on Dev's Tailscale IP. `DUST_EXEC_SANDBOX=require` runs generated code in bubblewrap (no network, read-only system).
+- **GPU swap**: `dust on` stops `dev-qwen4` and starts ComfyUI; `dust off` reverses it. `dust gen "text"` or `dust gen --image photo.png` posts the matching template (pick the w4a8 file in Load CLIP when using the UI templates); GLBs land in `~/comfyui/output/3d/`. Measured: 71 tok/s, about 25 s per object once warm.
+- **Mac backup (off until started)**: `dust on|off|gen` runs ComfyUI on `127.0.0.1:8188` with the 9B bf16 file with `--gpu-only` (without it ComfyUI keeps Dust on the CPU at 1.5 tok/s). Measured: 5 tok/s on MPS, about 4.6 min per object. Generated code runs without bubblewrap on macOS.
+- **Source**: `scripts/dev/` (`dust`, `dust-gen`, `comfyui-dust.service`) and `scripts/mac/dust` (uses `scripts/dev/dust-gen`, copied to `~/.local/bin`).
+
 ## Control Center UI (Tandem)
 
 <img src="assets/tandem-pc-name.png" width="472" alt="Select the MiniDev name to open its controls. The padlock shows the current screen state.">
