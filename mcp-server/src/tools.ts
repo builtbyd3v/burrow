@@ -76,7 +76,7 @@ async function dustResult(id: string, d: Deps, waitMs: number): Promise<RunResul
       const receipt = parse(await d.readText(`${dir}/receipt.json`).catch(() => "{}")) as { seconds?: unknown };
       const url = `https://${MINIDEV}:3040/dust/${id}/model.glb`;
       return ok(
-        [`GLB (tailnet only): ${url}`, `Save it: curl -fsSLo model.glb ${url}`, `Made on ${String(res.host)} in ${String(receipt.seconds)} s.`, "", "Sand3D program that built it:", program].join("\n"),
+        [`GLB (tailnet only): ${url}`, `Save it: curl -fsSLo model.glb ${url}`, `On MiniDev itself (its own tailnet name does not loop back): http://127.0.0.1:3041/dust/${id}/model.glb`, `Made on ${String(res.host)} in ${String(receipt.seconds)} s.`, "", "Sand3D program that built it:", program].join("\n"),
       );
     }
     if (waited >= waitMs) break;
