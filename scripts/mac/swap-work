@@ -16,7 +16,7 @@ pull  Commit uncommitted work on the target's wip/<branch>, fetch it, and check 
 
 Targets: minidev -> minidev-docker:~/code/<repo>
          dev     -> dev-docker:~/code/<repo> (needs Dev :2222 = Work Mode, else exit 2)
-Gitignored files (.env*, node_modules) do not travel.
+Gitignored files do not travel, except .env* files: push runs sync-env to copy them.
 
   --dry-run  Show what would happen, change nothing
   --force    Overwrite a wip branch that has commits the other side does not have
@@ -78,6 +78,7 @@ if [ "$ACTION" = push ]; then
   git push -q --force "$URL" "$SNAP:refs/heads/$WIP"
   r "cd $RDIR && { [ \"\$(git symbolic-ref --short -q HEAD)\" = $WIP ] || git checkout -q $WIP; } && git log -1 --oneline"
   git update-ref "$MARK" "$SNAP"
+  sync-env "$PWD" --to "$TARGET" || echo "sync-env failed (env files not copied)" >&2
   echo "Resume: ssh -t $HOST 'cd $RDIR && exec \$SHELL -l'"
   echo "In a T3 thread? Use T3 Code's thread handoff to $TARGET so the agent context moves too."
   exit 0
