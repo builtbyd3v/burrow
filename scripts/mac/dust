@@ -1,0 +1,12 @@
+#!/bin/sh
+# Mac backup of Dust (3D-as-code): ComfyUI on 127.0.0.1:8188 with the 9B bf16 model, off until you start it.
+# Usage: dust on | off | status | gen "a description" (gen needs dust on; GLB lands in ~/comfyui/output/3d/)
+LOG=~/Library/Logs/comfyui-dust.log
+case "${1:-status}" in
+  on)  pgrep -f "main.py --listen 127.0.0.1 --port 8188" >/dev/null || (cd ~/comfyui && nohup .venv/bin/python main.py --listen 127.0.0.1 --port 8188 --gpu-only </dev/null >"$LOG" 2>&1 &)
+       echo "Dust on: http://127.0.0.1:8188 (log: $LOG)" ;;
+  off) pkill -f "main.py --listen 127.0.0.1 --port 8188"; echo "Dust off" ;;
+  status) pgrep -f "main.py --listen 127.0.0.1 --port 8188" >/dev/null && echo on || echo off ;;
+  gen) shift; exec ~/comfyui/.venv/bin/python ~/.local/bin/dust-gen --model dust-research-v1-9b_bf16.safetensors "$@" ;;
+  *) echo "usage: dust on|off|status|gen \"text\"" >&2; exit 2 ;;
+esac
