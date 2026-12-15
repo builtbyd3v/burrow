@@ -1,10 +1,17 @@
 // The allowlisted Burrow tools. Each one runs a fixed binary with validated args (execFile, no shell),
 // the same scripts and docker calls the Control Center API routes use.
+import { randomUUID } from "node:crypto";
 
 export const CLOUD = process.env.BURROW_CLOUD_DIR || `${process.env.HOME || "/opt/burrow"}/cloud`;
 export const SCRIPTS = `${CLOUD}/scripts`;
 export const BACKUP_LOG = `${CLOUD}/logs/backup.log`;
+export const DUST_DIR = `${CLOUD}/dust`;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DEV = process.env.BURROW_DEV_HOST || "dev.tailnet.ts.net";
+const MINIDEV = process.env.BURROW_MINIDEV_HOST || "minidev.tailnet.ts.net";
+// MCP clients often give up on a tool call after 60 s, so a Dust call waits at most this long, then hands back its job id.
+const DUST_WAIT_MS = 40_000;
+const DUST_POLL_MS = 2_000;
 export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
 const ZONE = process.env.BURROW_DOMAIN || "example.com";
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
@@ -19,6 +26,9 @@ export type Deps = {
   exec: (file: string, args: string[], timeoutMs: number) => Promise<RunResult>;
   probe: (host: string, port: number) => Promise<boolean>;
   readText: (path: string) => Promise<string>;
+  readBytes: (path: string) => Promise<Buffer>;
+  writeText: (path: string, text: string) => Promise<void>;
+  sleep: (ms: number) => Promise<void>;
 };
 type Args = Record<string, unknown>;
 type Tool = { name: string; description: string; inputSchema: object; run: (a: Args, d: Deps) => Promise<RunResult> };
@@ -51,6 +61,31 @@ function parse(s: string): unknown {
   } catch {
     return s;
   }
+}
+
+// A Dust job lives in DUST_DIR/<id>/: prompt.txt (written here), then model.glb, program.py, receipt.json and
+// result.json from scripts/minidev/dust-job.sh. Waits up to waitMs for result.json.
+async function dustResult(id: string, d: Deps, waitMs: number): Promise<RunResult> {
+  const dir = `${DUST_DIR}/${id}`;
+  for (let waited = 0; ; waited += DUST_POLL_MS) {
+    const raw = await d.readText(`${dir}/result.json`).catch(() => null);
+    if (raw !== null) {
+      const res = parse(raw) as { ok?: unknown; host?: unknown; error?: unknown };
+      if (res.ok !== true) return { ok: false, exitCode: 1, output: `Dust job ${id} failed: ${String(res.error)}` };
+      const program = await d.readText(`${dir}/program.py`).catch(() => "(program.py missing)");
+      const receipt = parse(await d.readText(`${dir}/receipt.json`).catch(() => "{}")) as { seconds?: unknown };
+      const url = `https://${MINIDEV}:3040/dust/${id}/model.glb`;
+      return ok(
+        [`GLB (tailnet only): ${url}`, `Save it: curl -fsSLo model.glb ${url}`, `Made on ${String(res.host)} in ${String(receipt.seconds)} s.`, "", "Sand3D program that built it:", program].join("\n"),
+      );
+    }
+    if (waited >= waitMs) break;
+    await d.sleep(DUST_POLL_MS);
+  }
+  if (!(await d.readText(`${dir}/prompt.txt`).then(() => true, () => false))) {
+    return { ok: false, exitCode: 2, output: `Unknown or expired job id ${id} (jobs are kept 7 days).` };
+  }
+  return ok(`Still running. Call get_3d_model with id "${id}" in about 30 s (MacBook jobs take about 5 min).`);
 }
 
 async function dockerPs(d: Deps) {
@@ -187,5 +222,45 @@ export const TOOLS: Tool[] = [
       const r = await d.exec("systemd-run", ["--user", "--unit=burrow-backup", "--collect", "--quiet", `${SCRIPTS}/backup-minidev.sh`], 10_000);
       return r.ok ? ok("Backup started as burrow-backup.service. Check progress with backup status in a few minutes.") : r;
     },
+  },
+  {
+    name: "make_3d_model",
+    description:
+      "Make a 3D model (GLB file) of one object from a text description with Dust (a 3D-as-code model) on Dev's GPU. " +
+      "Waits up to 40 s; if it is not done, it returns a job id for get_3d_model. The result is a download link (tailnet only) and the Sand3D Python program that built the model. " +
+      'If Dev is off or in Performance Mode it refuses. Then ask the user whether to run it on the MacBook instead (about 5 min per object), and only after a yes call again with target "mac".',
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", minLength: 3, maxLength: 2000, description: "One object: its shape, parts, colors and materials." },
+        target: { type: "string", enum: ["dev", "mac"], description: 'Default "dev". Use "mac" only after the user said yes to the MacBook.' },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+    async run(a, d) {
+      const prompt = text(a, "prompt", /^[^\x00-\x08\x0b-\x1f\x7f]{3,2000}$/, "3-2000 characters, no control characters");
+      const target = a.target === undefined ? "dev" : oneOf(a, "target", ["dev", "mac"] as const);
+      // Guardrail: never wake Dev or leave Performance Mode for a model; the user decides that.
+      if (target === "dev" && !(await d.probe(DEV, 2222))) {
+        return {
+          ok: false,
+          exitCode: 2,
+          output:
+            'Dev is off or in Performance Mode (:2222 closed), so Dust cannot run there. Ask the user: run it on the MacBook instead (about 5 min per object)? Only after a yes, call make_3d_model again with target "mac".',
+        };
+      }
+      const id = randomUUID();
+      await d.writeText(`${DUST_DIR}/${id}/prompt.txt`, prompt);
+      // Own transient unit, like backup: the job survives a burrow-mcp restart and the prompt never touches a command line.
+      const r = await d.exec("systemd-run", ["--user", `--unit=burrow-dust-${id}`, "--collect", "--quiet", `--setenv=BURROW_CLOUD_DIR=${CLOUD}`, `${SCRIPTS}/dust-job.sh`, id, target], 10_000);
+      return r.ok ? dustResult(id, d, DUST_WAIT_MS) : r;
+    },
+  },
+  {
+    name: "get_3d_model",
+    description: "Result of a make_3d_model job: waits up to 40 s, then returns the GLB link and program, the error, or still running.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "Job id from make_3d_model." } }, required: ["id"], additionalProperties: false },
+    run: (a, d) => dustResult(text(a, "id", UUID, "a job id from make_3d_model"), d, DUST_WAIT_MS),
   },
 ];
