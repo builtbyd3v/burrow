@@ -49,7 +49,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 - `apps/burrow-macos/`: Native Swift/AppKit source, `Info.plist`, and icon generator for `Burrow.app`.
 - `compose/`: Docker Compose stacks for `batch2-sandboxes`, `batch3-hub` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
 - `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`dev-status.sh`, `dev-mode.sh`, `dev-apollo.sh`, `wake-dev.sh`, `host-metrics.sh`, `deploy-repo.sh`, `deploy-control-center.sh`, `swap-stack.sh`, `backup-minidev.sh`, `health-alert.sh`, `docker-weekly-cleanup.sh`, `coolify-token.sh`, `batch2-setup.sh`).
-- `scripts/mac/`: MacBook CLI helpers (`devport`, `demo`, `wake-dev`, `wake-minidev`, `backup-minidev`, `swap-work`, `sync-pcs`, `burrow-stream`, `stream-dev`, `stream-minidev`, `deploy-repo`, `build-burrow-app`).
+- `scripts/mac/`: MacBook CLI helpers (`devport`, `demo`, `wake-dev`, `wake-minidev`, `backup-minidev`, `swap-work`, `sync-env`, `sync-pcs`, `burrow-stream`, `stream-dev`, `stream-minidev`, `deploy-repo`, `build-burrow-app`).
 - `scripts/windows/`: Windows PowerShell scripts for Dev (`t3-work-mode.ps1`, `t3-performance-mode.ps1`, `apollo-configure.ps1`).
 - `.github/workflows/ci.yml` & `.githooks/pre-commit`: CI workflow and zero-dependency pre-commit checks.
 

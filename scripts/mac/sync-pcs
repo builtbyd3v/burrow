@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sync-pcs: make Dev and MiniDev (WSL2) match this Mac's Claude setup.
-# Pushes a vault snapshot (global CLAUDE.md, pointer docs, taste note,
+# Pushes a vault snapshot (global CLAUDE.md, pointer docs, voice note,
 # skills), the proof-gate and context-check hooks and shadcn MCP (for Claude
 # Code and Antigravity). Also syncs Claude settings (model, advisor, attribution),
 # the context7 MCP, the Burrow MCP (token read on each PC from
@@ -60,7 +60,8 @@ TARGETS=("${ONLINE[@]+"${ONLINE[@]}"}")
 [ ${#TARGETS[@]} -eq 0 ] && { echo "no PC online"; rm -rf "$LOCK"; exit 0; }
 
 wsl_run() {  # $1 = ssh alias, $2 = bash script text; stdin passes through
-  local b64; b64="$(printf '%s' "$2" | gzip -c | base64 | tr -d '\n')"
+  # gzip keeps the command under Windows' 8191-character limit.
+  local b64; b64="$(printf '%s' "$2" | gzip -9 | base64 | tr -d '\n')"
   timeout "${SYNC_STEP_TIMEOUT:-1200}" ssh "${SSH_OPTS[@]}" "$1" \
     "wsl -d Ubuntu-24.04 -- bash -lc \"echo ${b64} | base64 -d | gunzip > /tmp/sync_pcs.sh && bash /tmp/sync_pcs.sh && rm -f /tmp/sync_pcs.sh\""
 }
@@ -72,11 +73,23 @@ mkdir -p "$STAGE/docs" "$STAGE/Skills" "$STAGE/hooks" "$STAGE/extra"
 jq '{model, advisorModel, attribution, agentPushNotifEnabled} | with_entries(select(.value != null))' \
   "$HOME/.claude/settings.json" > "$STAGE/extra/claude-settings.json"
 cp "$HOME/.codex/AGENTS.md" "$STAGE/extra/codex-AGENTS.md"
-sed -nE '/^\[/q;/^(model|model_reasoning_effort) *=/p' "$HOME/.codex/config.toml" > "$STAGE/extra/codex-keys.toml"
+# The script itself counts toward the change hash, so an edit to it alone still syncs.
+cp "$HOME/.local/bin/sync-pcs" "$STAGE/extra/sync-pcs.sh"
+sed -nE '/^\[/q;/^(# )?(model|model_reasoning_effort|developer_instructions) *=/p' "$HOME/.codex/config.toml" > "$STAGE/extra/codex-keys.toml"
 for c in claude codex agy opencode; do
   printf '%s %s\n' "$c" "$($c --version 2>/dev/null </dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 done > "$STAGE/extra/versions"
-for f in default-CLAUDE.md home-cloud.md outgoing-text.md design-taste-preferences.md relink-agent-skills.sh; do
+# Drop expired dated blocks (lines from `<!-- until YYYY-MM-DD -->` to `<!-- /until -->`) from the vault Claude docs.
+python3 - "${SYNC_TODAY:-$(date +%F)}" "$CLAUDE_DIR"/*.md <<'PY'
+import re, sys
+today, files = sys.argv[1], sys.argv[2:]
+pat = re.compile(r"^[^\n]*<!-- until (\d{4}-\d{2}-\d{2}) -->[^\n]*\n.*?^[^\n]*<!-- /until -->[^\n]*\n", re.M | re.S)
+for p in files:
+    s = open(p).read()
+    t = pat.sub(lambda m: "" if m.group(1) <= today else m.group(0), s)
+    if t != s: open(p, "w").write(t); print(f"sync-pcs: removed expired blocks in {p}")
+PY
+for f in default-CLAUDE.md default-GEMINI.md home-cloud.md outgoing-text.md Voice.md relink-agent-skills.sh; do
   [ -f "$CLAUDE_DIR/$f" ] && cp "$CLAUDE_DIR/$f" "$STAGE/docs/$f"
 done
 [ -f "$EXCLUDE_FILE" ] && cp "$EXCLUDE_FILE" "$STAGE/docs/skills-exclude"
@@ -109,11 +122,13 @@ done
 # Skills for Claude Code, Antigravity, and t3code providers.
 rm -rf "$HOME/.agents/skills"; ln -s "$DEST/Skills" "$HOME/.agents/skills"
 ln -sfn "$HOME/.claude/CLAUDE.md" "$HOME/.gemini/config/AGENTS.md"
+rm -f "$HOME/.gemini/config/GEMINI.md"; cp "$DEST/docs/default-GEMINI.md" "$HOME/.gemini/config/GEMINI.md"
 rm -rf "$HOME/.claude/skills" "$HOME/.gemini/config/skills"
 bash "$DEST/docs/relink-agent-skills.sh" >/dev/null
 for cfg in "$HOME"/.t3/userdata/providers/antigravity/*/config; do
   [ -d "$cfg" ] || continue
   ln -sfn "$HOME/.gemini/config/AGENTS.md" "$cfg/AGENTS.md"
+  ln -sfn "$HOME/.gemini/config/GEMINI.md" "$cfg/GEMINI.md"
   if [ ! -L "$cfg/skills" ]; then rm -rf "$cfg/skills"; ln -s "$HOME/.gemini/config/skills" "$cfg/skills"; fi
 done
 
@@ -150,16 +165,27 @@ python3 - "$HOME/.codex/config.toml" "$DEST/extra/codex-keys.toml" <<PY
 import sys
 c, k = sys.argv[1], sys.argv[2]
 keys = [l for l in open(k).read().splitlines() if l.strip()]
-names = {l.split("=")[0].strip() for l in keys}
+names = {l.split("=")[0].strip().lstrip("#").strip() for l in keys}  # a commented key replaces the live one
 lines = open(c).read().splitlines()
 i = next((n for n, l in enumerate(lines) if l.startswith("[")), len(lines))
-head = [l for l in lines[:i] if l.strip() and not ("=" in l and l.split("=")[0].strip() in names)]
+head = [l for l in lines[:i] if l.strip() and not ("=" in l and l.split("=")[0].strip().lstrip("#").strip() in names)]
 tail = lines[i:]
 open(c, "w").write("\n".join(keys + head + ([""] if tail else []) + tail) + "\n")
 PY
 
+# Codex may run claude -p without approval (its developer_instructions send implementation to Claude).
+mkdir -p "$HOME/.codex/rules"; CR="$HOME/.codex/rules/default.rules"; touch "$CR"
+grep -qF "pattern=[\"claude\", \"-p\"]" "$CR" || echo "prefix_rule(pattern=[\"claude\", \"-p\"], decision=\"allow\", justification=\"Codex hands implementation to Claude Code (developer_instructions).\")" >> "$CR"
+
+# Shared MCPs for Claude Code and Codex (idempotent; OAuth sign-in once per machine).
+# Codex tables are written directly: `codex mcp add` waits for an OAuth callback a headless PC never gets.
+for m in "context7 https://mcp.context7.com/mcp" "supabase https://mcp.supabase.com/mcp"; do
+  set -- $m; grep -q "^\[mcp_servers\.$1\]" "$HOME/.codex/config.toml" || printf "\n[mcp_servers.%s]\nurl = \"%s\"\n" "$1" "$2" >> "$HOME/.codex/config.toml"
+done
+grep -q "^\[mcp_servers\.shadcn\]" "$HOME/.codex/config.toml" || printf "\n[mcp_servers.shadcn]\ncommand = \"npx\"\nargs = [\"shadcn@latest\", \"mcp\"]\n" >> "$HOME/.codex/config.toml"
+
 # Burrow MCP for Claude Code, Codex, and Antigravity (after agy-setup; no-op without the token file).
-bash "$HOME/.claude/hooks/burrow-mcp-setup.sh" || true
+bash "$HOME/.claude/hooks/burrow-mcp-setup.sh"
 [ -x "$HOME/.claude/hooks/iphone-mcp-setup.sh" ] && bash "$HOME/.claude/hooks/iphone-mcp-setup.sh" || true
 
 # CLIs: update to the Mac version when this PC is older (never downgrade).
@@ -177,7 +203,7 @@ done < "$DEST/extra/versions"
 
 ver() { "$1" --version 2>/dev/null </dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true; }
 echo "EXTRA model=$(jq -r .model "$S") advisor=$(jq -r .advisorModel "$S") commit_attr=\"$(jq -r .attribution.commit "$S")\" context7=$(claude mcp get context7 2>/dev/null | grep -c Connected) codex_model=$(grep -c "^model = " "$HOME/.codex/config.toml") claude=$(ver claude) codex=$(ver codex) agy=$(ver agy) opencode=$(ver opencode)"
-echo "SYNC_OK host=$(hostname) claude_md=$(sha256sum "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l) gemini_skills=$(ls "$HOME/.gemini/config/skills" 2>/dev/null | wc -l) hooks=$(jq "[.hooks.Stop[]?.hooks[]?.command, .hooks.SessionStart[]?.hooks[]?.command] | map(select(test(\"proof-gate|context-check\"))) | length" "$S") shadcn=$(claude mcp get shadcn 2>/dev/null | grep -cE "Connected|Not checked") burrow=$(claude mcp get burrow 2>/dev/null | grep -c Connected) mwg=$(claude plugin list 2>/dev/null | grep -c modern-web-guidance@) agy_dirs=$(for c in "$HOME/.gemini/config" "$HOME"/.t3/userdata/providers/antigravity/*/config; do [ -f "$c/hooks.json" ] && jq -e ".\"dev-proof\"" "$c/hooks.json" >/dev/null && jq -e ".mcpServers.shadcn" "$c/mcp_config.json" >/dev/null && echo x; done | wc -l) iphone=$(claude mcp get iphone-control 2>/dev/null | grep -c Connected)"'
+echo "SYNC_OK host=$(hostname) claude_md=$(sha256sum "$HOME/.claude/CLAUDE.md" | cut -c1-12) skills=$(ls "$HOME/.claude/skills" | wc -l) gemini_skills=$(ls "$HOME/.gemini/config/skills" 2>/dev/null | wc -l) hooks=$(jq "[.hooks.Stop[]?.hooks[]?.command, .hooks.SessionStart[]?.hooks[]?.command] | map(select(test(\"proof-gate|context-check\"))) | length" "$S") shadcn=$(claude mcp get shadcn 2>/dev/null | grep -cE "Connected|Not checked") burrow=$(claude mcp get burrow 2>/dev/null | grep -c Connected) iphone=$(claude mcp get iphone-control 2>/dev/null | grep -c Connected) mwg=$(claude plugin list 2>/dev/null | grep -c modern-web-guidance@) agy_dirs=$(for c in "$HOME/.gemini/config" "$HOME"/.t3/userdata/providers/antigravity/*/config; do [ -f "$c/hooks.json" ] && jq -e ".\"dev-proof\"" "$c/hooks.json" >/dev/null && jq -e ".mcpServers.shadcn" "$c/mcp_config.json" >/dev/null && echo x; done | wc -l)"'
 
 (cd "$STAGE" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256) > "$CACHE/last.list"
 HASH="$(shasum -a 256 < "$CACHE/last.list" | cut -c1-16)"

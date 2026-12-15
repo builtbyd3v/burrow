@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# sync-env: copy a repo's gitignored .env* files from this Mac to ~/code/<repo> on MiniDev and Dev.
+# Values are never printed. Files land with mode 600. Repos missing on a PC are skipped.
+# Usage: sync-env [repo-path ...] [--to minidev|dev|all] [--dry-run]   (no repo = every repo in ~/Documents/GitHub)
+set -euo pipefail
+[ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
+DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+TO=all DRY=0 REPOS=()
+while [ $# -gt 0 ]; do case $1 in
+  --to) TO=$2; shift ;; --dry-run) DRY=1 ;; -h|--help) sed -n 2,4p "$0"; exit 0 ;; *) REPOS+=("$1") ;; esac; shift; done
+[ ${#REPOS[@]} -gt 0 ] || REPOS=("$HOME"/Documents/GitHub/*/)
+targets=()
+case $TO in minidev|all) targets+=("minidev-docker ${BURROW_MINIDEV_CODE_DIR:-/home/user/code}") ;; esac
+case $TO in dev|all)
+  if nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then targets+=("dev-docker ${BURROW_DEV_CODE_DIR:-/home/dev/code}")
+  else echo "dev: :2222 closed (off or Performance Mode), skipped" >&2; fi ;; esac
+for repo in "${REPOS[@]}"; do
+  top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || continue
+  name=$(basename "$top")
+  files=$(cd "$top" && git ls-files -z --others --ignored --exclude-standard | tr '\0' '\n' \
+    | grep -E '(^|/)\.env[^/]*$' | grep -v node_modules | grep -viE 'example|sample|template' || true)
+  [ -n "$files" ] || continue
+  for t in "${targets[@]}"; do
+    set -- $t; host=$1 dir=$2/$name
+    if ! ssh -o BatchMode=yes "$host" "[ -d '$dir/.git' ]"; then echo "$name -> ${host%-docker}: no repo there, skipped"; continue; fi
+    n=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
+    if [ $DRY = 1 ]; then echo "[dry-run] $name -> ${host%-docker}: $(echo $files)"; continue; fi
+    (cd "$top" && printf '%s\n' "$files" | COPYFILE_DISABLE=1 tar --no-xattrs -cf - -T -) \
+      | ssh -o BatchMode=yes "$host" "cd '$dir' && umask 077 && tar -xf - && chmod 600 $(echo $files)"
+    echo "$name -> ${host%-docker}: $n env file(s) synced ($(echo $files))"
+  done
+done
