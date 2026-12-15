@@ -7,6 +7,8 @@
 #   op-system / op-worker : internal stages of the 1Password step, run by the BurrowOnePassword task. Detached: for up to
 #     2 min after sign-in it waits for 1Password's lock screen with its Windows Hello prompt, types the same PIN once, then
 #     closes the 1Password window (like its X), so 1Password keeps running in the tray. Never types into any other window.
+#     If the lock screen shows only the password box (1Password skipped its own Hello request, seen 2026-12-15 on
+#     MiniDev), it clicks the lock screen's Windows Hello button through UI Automation, which types nothing.
 # How: SSH runs in session 0 and cannot reach the lock screen. A one-shot SYSTEM task copies its own token into the
 # console session and starts the worker on the WinSta0\Winlogon desktop, where SendInput reaches LogonUI.
 # The PIN never touches a command line: stdin -> SYSTEM-only file in C:\ProgramData\Burrow\signin -> worker, deleted in finally.
@@ -219,12 +221,16 @@ public static class BurrowKeys {
     try {
       $pin = ([IO.File]::ReadAllText($opPinFile)).Trim()
       Remove-Item $opPinFile -Force
-      Add-Type -TypeDefinition @'
+      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+      $uia = [Windows.Automation.AutomationElement].Assembly.Location, [Windows.Automation.ControlType].Assembly.Location
+      Add-Type -ReferencedAssemblies $uia -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Automation;
 public static class BurrowOnePassword {
   [StructLayout(LayoutKind.Sequential)] struct KI { public ushort vk, scan; public uint flags, time; public IntPtr extra; long pad; }   // pad: INPUT is sized by MOUSEINPUT, its largest member
   [StructLayout(LayoutKind.Sequential)] struct IN { public uint type; public KI ki; }
@@ -255,23 +261,56 @@ public static class BurrowOnePassword {
     SendInput(1, new[] { new IN { type = 1, ki = new KI { vk = vk, scan = sc, flags = up } } }, Marshal.SizeOf(typeof(IN)));
   }
   static void Tap(ushort vk) { Key(vk, 0); Thread.Sleep(30); Key(vk, 2); Thread.Sleep(60); }   // KEYEVENTF_KEYUP = 2
+  // Click the lock screen's Windows Hello button. Electron builds its accessibility tree on the first UIA query, so retry.
+  static string AskHello(IntPtr lockWin) {
+    var names = new List<string>();
+    for (int i = 0; i < 6; i++) {
+      names.Clear();
+      var buttons = AutomationElement.FromHandle(lockWin).FindAll(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+      foreach (AutomationElement b in buttons) {
+        string n = b.Current.Name ?? "";
+        names.Add(n);
+        object pat;
+        if (n.IndexOf("Hello", StringComparison.OrdinalIgnoreCase) >= 0 && b.TryGetCurrentPattern(InvokePattern.Pattern, out pat)) {
+          ((InvokePattern)pat).Invoke();
+          return "clicked '" + n + "'";
+        }
+      }
+      Thread.Sleep(500);
+    }
+    return "no Windows Hello button (buttons: " + string.Join(" | ", names.ToArray()) + ")";
+  }
+  static string Foreground() { IntPtr f = GetForegroundWindow(); return Proc(f) + " '" + Title(f) + "'"; }
   public static string Run(string pin, int waitS) {
     IntPtr lockWin = IntPtr.Zero, hello = IntPtr.Zero;
     var end = DateTime.UtcNow.AddSeconds(waitS);
     int unlockedPolls = 0;   // a window seen once may not have its Lock Screen title yet
+    DateTime lockSeen = DateTime.MaxValue;
+    var asked = new List<string>();
     for (;;) {
       lockWin = Lock(); hello = Hello();
       if (lockWin != IntPtr.Zero && hello != IntPtr.Zero) break;
       unlockedPolls = App() != IntPtr.Zero && lockWin == IntPtr.Zero ? unlockedPolls + 1 : 0;
       if (unlockedPolls >= 3) return "1Password already unlocked, nothing typed";
-      if (DateTime.UtcNow > end) return "no 1Password Windows Hello prompt within " + waitS + " s, nothing typed";
+      if (lockWin != IntPtr.Zero && lockSeen == DateTime.MaxValue) lockSeen = DateTime.UtcNow;
+      // 1Password normally asks Hello within 2 s of showing its lock screen. Ask for it at 10 s and again at 40 s.
+      if (lockWin != IntPtr.Zero && asked.Count < 2 && DateTime.UtcNow > lockSeen.AddSeconds(asked.Count == 0 ? 10 : 40)) {
+        try { asked.Add(AskHello(lockWin)); } catch (Exception e) { asked.Add("UI Automation error: " + e.Message); }
+      }
+      if (DateTime.UtcNow > end) {
+        string saw = lockWin != IntPtr.Zero ? "lock screen up" : App() != IntPtr.Zero ? "1Password window without lock screen" : "no 1Password window";
+        return "no 1Password Windows Hello prompt within " + waitS + " s (" + saw + ", foreground " + Foreground()
+          + (asked.Count > 0 ? ", " + string.Join("; ", asked.ToArray()) : "") + "), nothing typed";
+      }
       Thread.Sleep(500);
     }
+    string pre = asked.Count > 0 ? string.Join("; ", asked.ToArray()) + ", " : "";
     Thread.Sleep(1500);   // the prompt shows a spinner before the PIN box takes input
     if (GetForegroundWindow() != hello) { Tap(0x12); SetForegroundWindow(hello); Thread.Sleep(300); }   // Alt lets SetForegroundWindow through
     if (GetForegroundWindow() != hello) return "could not focus the Windows Hello prompt, nothing typed";
     foreach (char c in pin) Tap((ushort)c);   // '0'..'9' are VK 0x30..0x39
-    var log = "typed the PIN";
+    var log = pre + "typed the PIN";
     Thread.Sleep(3000);   // Hello PIN submits itself on the last digit
     if (IsWindow(hello) && IsWindowVisible(hello) && GetForegroundWindow() == hello) { Tap(0x0D); log += ", pressed Enter"; }
     end = DateTime.UtcNow.AddSeconds(12);
