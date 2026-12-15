@@ -1,7 +1,8 @@
 // Entry point: real deps (execFile, no shell) and allowlisted config + token from the environment or ~/cloud/.env.
 // Only BURROW_MCP_TOKEN and non-secret BURROW_* host/domain keys are read from .env, so other secrets never enter this process.
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { connect } from "node:net";
 import type { Deps, RunResult } from "./tools.ts";
 
@@ -45,6 +46,12 @@ const deps: Deps = {
   exec,
   probe,
   readText: (p) => readFile(p, "utf8"),
+  readBytes: (p) => readFile(p),
+  async writeText(p, text) {
+    await mkdir(dirname(p), { recursive: true });
+    await writeFile(p, text);
+  },
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
 async function loadEnv(): Promise<void> {

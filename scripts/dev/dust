@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Dev WSL2: swap the 12 GB GPU between Dust (ComfyUI :8188) and dev-qwen4 (llama.cpp :8081).
 # Usage: dust on | off | status | gen "a description" (gen needs dust on). Install: sudo cp dust /usr/local/bin/dust
+# dust job DIR (description on stdin): for MiniDev's make_3d_model tool. Turns Dust on if needed, writes the model
+# into DIR, then arms a 10 min timer that runs `dust off`; the next job cancels it, so Qwen returns after 10 idle min.
 set -euo pipefail
 case "${1:-status}" in
   on)  docker stop dev-qwen4 >/dev/null; sudo systemctl start comfyui-dust
@@ -10,5 +12,12 @@ case "${1:-status}" in
   status) printf 'comfyui-dust: %s\ndev-qwen4: %s\n' "$(systemctl is-active comfyui-dust || true)" \
        "$(docker inspect -f '{{.State.Status}}' dev-qwen4 2>/dev/null || echo missing)" ;;
   gen) shift; exec dust-gen --host http://100.107.213.94:8188 "$@" ;;
-  *) echo "usage: dust on|off|status|gen \"text\"" >&2; exit 2 ;;
+  job) [ -n "${2:-}" ] || { echo "usage: dust job DIR < description" >&2; exit 2; }
+       sudo systemctl stop dust-idle-off.timer 2>/dev/null || true
+       systemctl is-active -q comfyui-dust || "$0" on >/dev/null
+       for _ in $(seq 90); do curl -fso /dev/null http://100.107.213.94:8188/system_stats && break; sleep 2; done
+       rc=0; dust-gen --host http://100.107.213.94:8188 --out "$2" - || rc=$?
+       sudo systemd-run --quiet --collect --unit=dust-idle-off --on-active=10min /usr/local/bin/dust off || true
+       exit "$rc" ;;
+  *) echo "usage: dust on|off|status|gen \"text\"|job DIR" >&2; exit 2 ;;
 esac

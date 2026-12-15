@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { VERSIONS, createMcpServer } from "../src/mcp.ts";
-import { OWNER, RESTARTABLE, SCRIPTS, type Deps } from "../src/tools.ts";
+import { BACKUP_LOG, CLOUD, DUST_DIR, OWNER, RESTARTABLE, SCRIPTS, type Deps } from "../src/tools.ts";
 
 const TOKEN = "a".repeat(64);
 type Call = { file: string; args: string[] };
 let calls: Call[] = [];
 let port2222 = true;
+let files: Record<string, string> = {};
+const fileOr404 = async (p: string) => (p in files ? files[p]! : Promise.reject(new Error(`ENOENT ${p}`)));
 
 // Mocked deps: record what would run, never touch a real script, docker or Dev.
 const deps: Deps = {
@@ -24,7 +26,12 @@ const deps: Deps = {
     return { ok: true, exitCode: 0, output: "ran" };
   },
   probe: async () => port2222,
-  readText: async () => "line1\nline2\nbackup OK: 3 snapshots\n",
+  readText: (p) => (p === BACKUP_LOG ? Promise.resolve("line1\nline2\nbackup OK: 3 snapshots\n") : fileOr404(p)),
+  readBytes: async (p) => Buffer.from(await fileOr404(p)),
+  async writeText(p, text) {
+    files[p] = text;
+  },
+  sleep: async () => {},
 };
 
 const server = createMcpServer({ token: TOKEN, deps, origins: ["https://ok.example"] });
@@ -34,6 +41,7 @@ after(() => new Promise<void>((r) => server.close(() => r())));
 beforeEach(() => {
   calls = [];
   port2222 = true;
+  files = {};
 });
 
 const auth = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
@@ -98,9 +106,11 @@ test("ping, unknown method, unknown tool", async () => {
   assert.equal((await rpc("tools/call", { name: "rm_rf", arguments: {} })).error.code, -32602);
 });
 
-test("tools/list exposes exactly the allowlisted tools, no LLM inference tools", async () => {
+// Dust (make_3d_model) runs a model, but only to make 3D files: still no general chat or completion tool.
+test("tools/list exposes exactly the allowlisted tools, no general LLM inference tools", async () => {
   const names = (await rpc<{ tools: { name: string }[] }>("tools/list")).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "end_stream", "deploy_repo", "containers", "backup"]);
+  const base = ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "end_stream", "deploy_repo", "containers", "backup"];
+  assert.deepEqual(names, [...base, "make_3d_model", "get_3d_model"]);
   assert.ok(!JSON.stringify((await rpc("tools/list")).result).toLowerCase().includes("inference"));
 });
 
@@ -154,6 +164,13 @@ test("input validation rejects bad enums and injection attempts without running 
     ["containers", { action: "restart", name: "t3code" }],
     ["containers", { action: "logs", name: "../etc" }],
     ["backup", { action: "delete" }],
+    ["make_3d_model", {}],
+    ["make_3d_model", { prompt: "a" }],
+    ["make_3d_model", { prompt: "x".repeat(2001) }],
+    ["make_3d_model", { prompt: "a mug\u0000" }],
+    ["make_3d_model", { prompt: "a mug", target: "dev-win" }],
+    ["get_3d_model", { id: "../../.env" }],
+    ["get_3d_model", { id: "123" }],
   ];
   for (const [name, args] of bad) {
     const r = await tool(name, args);
@@ -209,4 +226,62 @@ test("a failing script comes back as isError with its exit code", async () => {
   deps.exec = saved;
   assert.equal(r.isError, true);
   assert.match(r.content[0]!.text, /^Exit 2\nDev Windows SSH/);
+});
+
+const ID = /burrow-dust-([0-9a-f-]{36})/;
+const jobId = () => ID.exec(calls.find((c) => c.file === "systemd-run")!.args[1]!)![1]!;
+
+test("make_3d_model refuses when Dev :2222 is closed, and says to ask about the Mac", async () => {
+  port2222 = false;
+  const r = await tool("make_3d_model", { prompt: "a red mug" });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0]!.text, /Ask the user.*target "mac"/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(files, {});
+});
+
+test("make_3d_model writes the prompt to a file, starts its own unit and returns the link when done", async () => {
+  const saved = deps.exec;
+  deps.exec = async (file, args) => {
+    calls.push({ file, args });
+    const dir = `${DUST_DIR}/${args.at(-2)}`;
+    Object.assign(files, { [`${dir}/result.json`]: '{"ok":true,"host":"dev","error":""}', [`${dir}/program.py`]: "import sand3d", [`${dir}/receipt.json`]: '{"seconds":25}' });
+    return { ok: true, exitCode: 0, output: "" };
+  };
+  const prompt = 'a red mug; $(reboot) "quoted" `x`';
+  const r = await tool("make_3d_model", { prompt });
+  deps.exec = saved;
+  const id = jobId();
+  assert.deepEqual(calls, [{ file: "systemd-run", args: ["--user", `--unit=burrow-dust-${id}`, "--collect", "--quiet", `--setenv=BURROW_CLOUD_DIR=${CLOUD}`, `${SCRIPTS}/dust-job.sh`, id, "dev"] }]);
+  assert.equal(files[`${DUST_DIR}/${id}/prompt.txt`], prompt);
+  assert.equal(r.isError, false);
+  assert.match(r.content[0]!.text, new RegExp(`^GLB \\(tailnet only\\): https://[^/]+:3040/dust/${id}/model.glb`));
+  assert.match(r.content[0]!.text, /Made on dev in 25 s[\s\S]*import sand3d/);
+});
+
+test("make_3d_model hands back a job id when not done; get_3d_model reports running, failure and unknown ids", async () => {
+  const started = await tool("make_3d_model", { prompt: "a lamp", target: "mac" });
+  const id = jobId();
+  assert.equal(calls[0]!.args.at(-1), "mac");
+  assert.match(started.content[0]!.text, new RegExp(`Still running. Call get_3d_model with id "${id}"`));
+  files[`${DUST_DIR}/${id}/result.json`] = '{"ok":false,"host":"mac","error":"Dust on mac failed: boom"}';
+  const failed = await tool("get_3d_model", { id });
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0]!.text, /failed: Dust on mac failed: boom/);
+  const unknown = await tool("get_3d_model", { id: "11111111-1111-4111-8111-111111111111" });
+  assert.match(unknown.content[0]!.text, /Unknown or expired/);
+});
+
+test("GET /dust/<id>/model.glb serves the file without a token, but never via Cloudflare or for other paths", async () => {
+  const id = "22222222-2222-4222-8222-222222222222";
+  files[`${DUST_DIR}/${id}/model.glb`] = "glTF-bytes";
+  files[`${DUST_DIR}/${id}/prompt.txt`] = "secret prompt";
+  const ok = await fetch(`${base}/dust/${id}/model.glb`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("content-type"), "model/gltf-binary");
+  assert.equal(await ok.text(), "glTF-bytes");
+  assert.equal((await fetch(`${base}/dust/${id}/model.glb`, { headers: { "Cf-Connecting-Ip": "1.2.3.4" } })).status, 404);
+  for (const p of [`/dust/${id}/prompt.txt`, `/dust/../${id}/model.glb`, "/dust/%2e%2e/model.glb", "/dust/33333333-3333-4333-8333-333333333333/model.glb"]) {
+    assert.equal((await fetch(`${base}${p}`)).status, 404, p);
+  }
 });
