@@ -1,0 +1,24 @@
+# dusk bot server (Grok Bot replacement). Install: sudo cp to /etc/systemd/system/, then
+# sudo systemctl daemon-reload && sudo systemctl enable --now duskbot
+# Runs as the unprivileged `duskbot` user so bots can never read /home/devgi (cloud/.env).
+# Reached only through Tailscale Serve: tailscale serve --bg --https=3060 http://127.0.0.1:8799
+[Unit]
+Description=dusk bot server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=duskbot
+WorkingDirectory=/home/duskbot
+Environment=HOME=/home/duskbot
+Environment=PATH=/home/duskbot/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TZ=America/New_York
+Environment=DUSK_BOT_BOX=required
+Environment=DUSK_USAGE_SIGNALS=off
+Environment=DUSK_ERROR_REPORTS=0
+ExecStart=/home/duskbot/.local/bin/duskbot serve --port 8799 --public-url https://minidev.tail485cd0.ts.net:3060 --no-pair
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
