@@ -51,6 +51,14 @@
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
 - **Client (personal use)**: `opencode` v2.5.0 on Dev and MiniDev WSL2 (`~/.opencode/bin/opencode`). `~/.config/opencode/opencode.json` defines provider `dev-pc` -> `http://dev.tailnet.ts.net:8081/v1` with models `qwen4-35b-a3b` and `qwen4-uncensored`; T3 Code enables it via `providerInstances.opencode`. Mac Qwen models stay Mac-only (`127.0.0.1`).
 
+## Decision model on Dev (Nemotron 3.5 Decision 8B, Work Mode only)
+
+- **What**: a classifier, not a chat model. `POST http://dev.tailnet.ts.net:8081/v1/systemone` with `"model": "nemotron-decision"`, a `state`, and typed `questions` (`choice`, `noul`, `score`) returns probabilities, not text. Same request and response shape as TypeSafe's hosted Jev API.
+- **Where**: preset `[nemotron-decision]` in Dev's router config `~/dev-llm/models.ini` (same `dev-qwen4` container, llama.cpp b13326; needs b13263+). File: community GGUF `dbirks/NVIDIA-Nemotron-3.5-Decision-8B-GGUF` Q8_0 (9.03 GB, SHA256 checked) in `~/models/nemotron-decision-8b/`. The official NVFP4 build needs Blackwell for native FP4, so it is not used.
+- **GPU swap**: automatic. `--models-max 1` keeps one model in VRAM, so a decision call unloads Qwen and a Qwen call unloads the decision model. `sleep-idle-seconds = 600` frees the GPU after 10 idle min. `dust on` stops the whole container, decision model included.
+- **Limits**: attention is bidirectional, so the whole prompt must fit in one ubatch (16,384 tokens, `ctx-size`/`batch-size`/`ubatch-size` in the preset). Uses 11.7 of 12 GB VRAM when loaded.
+- **Measured**: 4.5 s for the first call (model load), 0.54 s warm for 4 questions on a 625-token request. The TypeSafe Python SDK 0.7.6 works unchanged with `base_url="http://dev.tailnet.ts.net:8081"`, `api_key` set to any string, `compression=False`, `model="nemotron-decision"`.
+
 ## Dust 3D (personal use, on demand)
 
 - **Dust on Dev** (Sandflow 3D-as-code, CC BY-NC weights): ComfyUI in `~/comfyui` (venv, torch cu130) + `custom_nodes/comfyui_dust`, model `dust-research-v1-9b_w4a8_gptq.safetensors`. systemd `comfyui-dust.service` (not enabled) serves `http://dev.tailnet.ts.net:8188` on Dev's Tailscale IP. `DUST_EXEC_SANDBOX=require` runs generated code in bubblewrap (no network, read-only system).

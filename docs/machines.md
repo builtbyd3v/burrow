@@ -3,7 +3,7 @@
 ## TL;DR
 - **MacBook Pro**: daily driver running standalone Docker CLI (default context `minidev`), Moonlight 6.2.0, `/Applications/Burrow.app`, and `sync-pcs`.
 - **MiniDev**: always-on 24/7 server (`minidev.tailnet.ts.net`), Gigabyte B550I AORUS PRO AX, Ryzen 9 5900X, 10 GB WSL2 RAM, RTX 3060 Ti 8 GB.
-- **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM (25 GB to WSL2), RTX 4070 Ti 12 GB, 1.9 TB `D:` drive. Optionally serves an OpenAI-compatible `llama.cpp` GPU server on `:8081` in Work Mode.
+- **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM (25 GB to WSL2), RTX 4070 Ti 12 GB, 1.9 TB `D:` drive. Optionally serves an OpenAI-compatible `llama.cpp` GPU server on `:8081` in Work Mode (Qwen and the Nemotron decision model, one at a time).
 - **Wake-on-LAN works both ways**: `wake-dev` cold-boots Dev from MiniDev's Windows Ethernet NIC; `wake-minidev` wakes MiniDev from Dev Windows `:22` (plus a smart plug + BIOS `AC BACK = Always On` if both PCs are off).
 - **MiniDev boots unattended**: `sshd`, Tailscale, WSL2 Ubuntu 24.04 (`networkingMode=mirrored`), Docker + NVIDIA GPU passthrough, and background agent services start before Windows login.
 - **Dev boots into Work Mode**: `sshd`, `Tailscale`, `Synergy Core Daemon`, and WSL2 (boot trigger on `T3Code-WSL-Autostart`, no sign-in needed) start. `ApolloService` starts on demand. Switch to Performance Mode for zero idle.
