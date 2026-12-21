@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import { appManifest, parseSize, planEvictions, planSpawns, rewriteRunsOn, verifySignature, wantsBurrow } from "../src/core.ts";
+import { jailArgs } from "../src/docker.ts";
 import { appJwt } from "../src/github.ts";
 
 test("takes only jobs that ask for burrow and nothing the runner lacks", () => {
@@ -102,4 +103,15 @@ test("App JWT is RS256 signed with the App key and short-lived", () => {
   const [h, b, s] = jwt.split(".");
   assert.deepEqual(JSON.parse(Buffer.from(b, "base64url").toString()), { iat: 940, exp: 1540, iss: "Iv1.abc" });
   assert.equal(createVerify("RSA-SHA256").update(`${h}.${b}`).verify(publicKey, Buffer.from(s, "base64url")), true);
+});
+
+test("job containers: jailed network, no host search domains, no privileges, no mounts", () => {
+  const a = jailArgs();
+  const after = (f: string) => a[a.indexOf(f) + 1];
+  assert.equal(after("--network"), "burrow-ci");
+  assert.equal(after("--dns-search"), ".", "host search domains (the tailnet name) must not reach the job");
+  assert.equal(after("--hostname"), "runner");
+  assert.equal(after("--cap-drop"), "ALL");
+  assert.equal(after("--security-opt"), "no-new-privileges");
+  assert.ok(!a.includes("-v") && !a.includes("--privileged") && !a.join(" ").includes("docker.sock"));
 });

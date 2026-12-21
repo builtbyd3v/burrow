@@ -28,10 +28,11 @@ export async function ensureNetwork(): Promise<void> {
   if (!r.ok) throw new Error(`network create failed: ${r.out}`);
 }
 
-function jailArgs(): string[] {
+// "--dns-search ." stops Docker from copying the host's search domains (the tailnet name) into the job's resolv.conf.
+export function jailArgs(): string[] {
   const dns = config.dns.flatMap((d) => ["--dns", d]);
   return [
-    "--network", config.network, ...dns, "--hostname", "runner",
+    "--network", config.network, ...dns, "--dns-search", ".", "--hostname", "runner",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--init",
     "--pids-limit", "4096", "--memory", config.jobMemory, "--memory-swap", config.jobMemory, "--cpus", config.jobCpus,
     "--log-driver", "json-file", "--log-opt", "max-size=5m", "--log-opt", "max-file=1",
