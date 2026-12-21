@@ -6,6 +6,7 @@ export const CLOUD = process.env.BURROW_CLOUD_DIR || `${process.env.HOME || "/op
 export const SCRIPTS = `${CLOUD}/scripts`;
 export const BACKUP_LOG = `${CLOUD}/logs/backup.log`;
 export const DUST_DIR = `${CLOUD}/dust`;
+export const CI = `${CLOUD}/burrow-ci/bin/burrow-ci`;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DEV = process.env.BURROW_DEV_HOST || "dev.tailnet.ts.net";
 const MINIDEV = process.env.BURROW_MINIDEV_HOST || "minidev.tailnet.ts.net";
@@ -15,7 +16,7 @@ const DUST_POLL_MS = 2_000;
 export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
 const ZONE = process.env.BURROW_DOMAIN || "example.com";
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
-const RESERVED = ["n8n", "demo", "www", "mcp", "x"];
+const RESERVED = ["n8n", "demo", "www", "mcp", "x", "hooks"];
 // Non-critical containers: never Coolify core, Postgres, or anything outside Docker (t3code is a systemd unit).
 export const RESTARTABLE = ["home-n8n", "home-redis", "home-s3", "home-mailpit", "home-ollama", "home-litellm", "browserless", "searxng", "webtop"];
 const LOGGABLE = [...RESTARTABLE, "home-postgres", "coolify", "coolify-proxy"];
@@ -255,6 +256,28 @@ export const TOOLS: Tool[] = [
       // Own transient unit, like backup: the job survives a burrow-mcp restart and the prompt never touches a command line.
       const r = await d.exec("systemd-run", ["--user", `--unit=burrow-dust-${id}`, "--collect", "--quiet", `--setenv=BURROW_CLOUD_DIR=${CLOUD}`, `${SCRIPTS}/dust-job.sh`, id, target], 10_000);
       return r.ok ? dustResult(id, d, DUST_WAIT_MS) : r;
+    },
+  },
+  {
+    name: "ci",
+    description:
+      "burrow-ci, Burrow's self-hosted GitHub Actions (any job with runs-on: [self-hosted, burrow] runs on MiniDev in a throwaway container, no Actions minutes). " +
+      "status = service, isolation check, running and queued jobs. jobs = last finished jobs. logs = runner log and job URL for a runner name or job id. " +
+      "scan = which repos have workflows and what enable would move. enable = show the runs-on rewrite for a repo; with confirm: true it pushes a branch and opens a PR (only after the user said yes).",
+    inputSchema: enumSchema("action", ["status", "jobs", "logs", "scan", "enable"], {
+      id: { type: "string", description: "Runner name (burrow-<hex>) or numeric job id. logs only." },
+      repo: { type: "string", description: `Repo name under ${OWNER}. enable only.` },
+      confirm: { type: "boolean", description: "enable only: true pushes and opens the PR. Default false shows the diff." },
+    }),
+    run(a, d) {
+      const action = oneOf(a, "action", ["status", "jobs", "logs", "scan", "enable"] as const);
+      if (action === "status" || action === "jobs") return d.exec(CI, [action], 15_000);
+      if (action === "scan") return d.exec(CI, ["scan"], 180_000);
+      if (action === "logs") return d.exec(CI, ["logs", text(a, "id", /^(burrow-[0-9a-f]{10}|\d{1,20})$/, "a runner name or job id")], 30_000);
+      const name = text(a, "repo", new RegExp(`^(${OWNER}/)?[A-Za-z0-9_.-]{1,100}$`), `a repo under ${OWNER}`).replace(`${OWNER}/`, "");
+      if (/^\.+$/.test(name)) throw new InputError(`repo: a repo under ${OWNER}`);
+      if (a.confirm !== undefined && typeof a.confirm !== "boolean") throw new InputError("confirm: boolean");
+      return d.exec(CI, ["enable", `${OWNER}/${name}`, ...(a.confirm === true ? ["--yes"] : [])], 120_000);
     },
   },
   {
