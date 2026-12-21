@@ -9,7 +9,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
  const dns=v=>typeof v==='string'&&DNS.test(v)?v:''
  const MINI=dns(cfg.minidev),ZONE=dns(cfg.zone)
  const CORE=Array.isArray(cfg.coreContainers)?cfg.coreContainers.filter(n=>typeof n==='string'):['coolify','coolify-db','coolify-redis','coolify-proxy','coolify-sentinel','coolify-proxy-error-pages']
- const KEY=['home-postgres','home-ollama','home-litellm','coolify-proxy']
+ const KEY=['home-postgres','coolify-proxy']
  const SERVICES=[['Coolify',MINI&&`http://${MINI}:8000`]]
  const ROUTES=[['mcp','Burrow MCP on :3041'],['demo','demo tunnel on :18080'],['*','Coolify Traefik on :80']]
  const RESERVED=['demo','www','mcp','x']

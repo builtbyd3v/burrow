@@ -1,12 +1,8 @@
-# Batch 3 hub: Postgres, Ollama, LiteLLM. Nothing here is public; everything is Tailscale/LAN only.
+# Batch 3 hub: Postgres only. Nothing here is public; everything is Tailscale/LAN only.
 # Run: docker compose --env-file ~/cloud/.env up -d
 x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "3" }
-x-gpu: &gpu
-  resources:
-    reservations:
-      devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
 
 name: batch3-hub
 networks:
@@ -29,31 +25,5 @@ services:
     cpus: 1.0
     logging: *logging
 
-  home-ollama:
-    image: ollama/ollama:latest
-    container_name: home-ollama
-    restart: unless-stopped
-    ports: ["11434:11434"]
-    environment:
-      OLLAMA_KEEP_ALIVE: 5m
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_MAX_LOADED_MODELS: "1"
-    volumes: ["ollama_data:/root/.ollama"]
-    deploy: *gpu
-    mem_limit: 2560m
-    logging: *logging
-
-  home-litellm:
-    image: ghcr.io/berriai/litellm:main-latest
-    container_name: home-litellm
-    restart: unless-stopped
-    ports: ["4000:4000"]
-    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
-    volumes: ["./litellm/config.yaml:/app/config.yaml:ro"]
-    mem_limit: 1536m   # 512m OOM-kills at boot; steady state ~1.2 GB
-    cpus: 1.0
-    logging: *logging
-
 volumes:
   postgres_data:
-  ollama_data:

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { VERSIONS, createMcpServer } from "../src/mcp.ts";
-import { BACKUP_LOG, CLOUD, DUST_DIR, OWNER, RESTARTABLE, SCRIPTS, type Deps } from "../src/tools.ts";
+import { BACKUP_LOG, CLOUD, DUST_DIR, OWNER, SCRIPTS, type Deps } from "../src/tools.ts";
 
 const TOKEN = "a".repeat(64);
 type Call = { file: string; args: string[] };
@@ -15,7 +15,7 @@ const fileOr404 = async (p: string) => (p in files ? files[p]! : Promise.reject(
 const deps: Deps = {
   async exec(file, args) {
     calls.push({ file, args });
-    if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-litellm\trunning\tUp 2 hours" };
+    if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-postgres\trunning\tUp 2 hours" };
     if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"work","win22":true,"wsl2222":true}' };
     if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
       return { ok: true, exitCode: 0, output: '{"state":"work","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
@@ -122,7 +122,7 @@ test("burrow_status aggregates MiniDev, Dev and containers", async () => {
   assert.equal(s.dev.apollo, "stopped");
   assert.equal(s.minidev.apollo, "running");
   assert.equal(s.minidev.mode.state, "work");
-  assert.equal(s.containers[0].name, "home-litellm");
+  assert.equal(s.containers[0].name, "home-postgres");
 });
 
 test("burrow_status skips docker ps when MiniDev is in performance mode", async () => {
@@ -188,7 +188,6 @@ test("valid calls run the right script with exact args", async () => {
   await tool("end_stream", { host: "minidev" });
   await tool("deploy_repo", { action: "list" });
   await tool("deploy_repo", { action: "deploy", repo: `${OWNER}/my-app`, subdomain: "my-app", branch: "dev", port: 8080 });
-  await tool("containers", { action: "restart", name: RESTARTABLE[0] });
   assert.deepEqual(calls, [
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["status"] },
     { file: `${SCRIPTS}/dev-mode.sh`, args: ["work"] },
@@ -197,14 +196,13 @@ test("valid calls run the right script with exact args", async () => {
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["end", "minidev"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: ["--list"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: [`${OWNER}/my-app`, "my-app", "--branch", "dev", "--port", "8080"] },
-    { file: "docker", args: ["restart", "home-ollama"] },
   ]);
 });
 
 test("container logs are capped at 200 lines and stripped of ANSI", async () => {
-  const r = await tool("containers", { action: "logs", name: "home-litellm", lines: 5000 });
+  const r = await tool("containers", { action: "logs", name: "home-postgres", lines: 5000 });
   assert.equal(r.content[0]!.text, "hello");
-  assert.deepEqual(calls, [{ file: "docker", args: ["logs", "--tail", "200", "home-litellm"] }]);
+  assert.deepEqual(calls, [{ file: "docker", args: ["logs", "--tail", "200", "home-postgres"] }]);
 });
 
 test("backup run refuses when Dev :2222 is closed and starts its own unit when open", async () => {

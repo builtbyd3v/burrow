@@ -13,7 +13,7 @@ Zero open router ports. Private admin surfaces and streaming run strictly over *
 - **Native Retina 120 Hz desktop streaming + Web Stream**: Moonlight + Apollo + SudoVDA virtual displays sized to the active Mac display's native pixel resolution (`HEVC RExt 4:4:4`, 150 Mbps, V-Sync + frame pacing; measured ~3.3 ms VideoToolbox hardware decode, 0% frame drops), plus password-protected `moonlight-web-stream` v3.0.2 on Tailscale Serve `:3050` for Tandem/iOS browser streaming.
 - **On-demand Dev workstation**: Boots into Work Mode (`sshd`, Tailscale, Synergy, and WSL2 via `T3Code-WSL-Autostart`). `ApolloService` is `Manual` (starts on demand). Performance Mode stops Apollo and shuts down WSL2 (`wsl --shutdown`) for zero background overhead. Every script probes `:2222` before touching Dev WSL2 so background jobs never wake WSL2 during Performance Mode.
 - **One-command private GitHub deploys (`deploy-repo`)**: Deploys any GitHub App repo to `https://<subdomain>.<domain>` via Coolify + Railpack, streams `.env` files over SSH stdin so secrets never land on disk or argv, and guards against overwriting another repo's subdomain.
-- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, Ollama GPU embeddings, LiteLLM gateway, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
+- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
 - **CI & local guardrails**: GitHub Actions runs shell syntax (`bash -n`), typecheck, ESLint, tests, Next.js build, and `react-doctor` on PRs; `.githooks/pre-commit` enforces local checks with zero dependencies.
 
 ## Architecture Overview

@@ -16,7 +16,7 @@ type ViewProps = { data: Overview | null; reload: () => void };
 const SERVICES = [
   { label: "Coolify", href: `http://${TS}:8000` },
 ];
-const KEY_CONTAINERS = ["home-postgres", "home-ollama", "home-litellm", "coolify-proxy"];
+const KEY_CONTAINERS = ["home-postgres", "coolify-proxy"];
 
 type MetricProps = { label: string; value: string; sub?: string; percent: number };
 

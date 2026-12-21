@@ -24,7 +24,7 @@ flowchart TD
             MCP["burrow-mcp (MCP Streamable HTTP, systemd --user :3041)"]
             XMCP["x-mcp (X API v2 + spend guard, systemd --user :3043, SQLite ledger)"]
             Coolify["Coolify PaaS (:8000) + Traefik (:80)"]
-            B3["Batch 3: Postgres :5432, Ollama :11434, LiteLLM :4000"]
+            B3["Batch 3: Postgres :5432"]
             WinMini["MiniDev Windows: Apollo :47989 + WoL NIC Sender"]
         end
 
@@ -53,7 +53,6 @@ flowchart TD
     MCP -->|"Allowlisted scripts"| MiniDev
     CC -->|"dev-win :22: WoL, mode, Apollo, restart, one-time auto-login"| WinDev
     MiniDev -->|"restic SFTP :2222 (Work Mode)"| WSLDev
-    MiniDev -->|"LiteLLM -> :8081 (Work Mode)"| WSLDev
 ```
 
 ---
@@ -71,7 +70,7 @@ flowchart TD
 
 ## Security Boundaries
 
-1. **Zero public exposure for internal tools**: Postgres, Ollama, LiteLLM, Coolify (`:8000`), Apollo (`:47989/:47990`), and Control Center (`:443`) are reachable strictly over Tailscale (`100.64.0.0/10`) and home LAN (`192.168.0.0/16`). Dev's `llama.cpp` server (`:8081`) binds strictly to Dev's Tailscale IP, so even the home LAN cannot reach it.
+1. **Zero public exposure for internal tools**: Postgres, Coolify (`:8000`), Apollo (`:47989/:47990`), and Control Center (`:443`) are reachable strictly over Tailscale (`100.64.0.0/10`) and home LAN (`192.168.0.0/16`). Dev's `llama.cpp` server (`:8081`) binds strictly to Dev's Tailscale IP, so even the home LAN cannot reach it.
 2. **Public routes on `cloudflared` (only 4)**: `demo.<domain>` (`127.0.0.1:18080`, active only while `demo` runs), `mcp.<domain>` (`127.0.0.1:3041`, constant-time Bearer token required on `/mcp`), `x.<domain>` (`127.0.0.1:3043`, Bearer token on `/mcp`; `/x/callback` accepts only a pending login state), and `*.<domain>` -> Coolify Traefik (`:80`).
 3. **Secrets stay off git**: All runtime passwords, API tokens, and private `ntfy.sh` topic live solely in `MiniDev:~/cloud/.env` (`chmod 600`). An off-box copy of `RESTIC_PASSWORD` lives at MacBook `~/.config/home-cloud/restic-password.txt` (`chmod 600`).
 4. **Fail-closed secret handling in UI and MCP**: `burrow-mcp` loads only `BURROW_MCP_TOKEN` and non-secret host keys from `.env`, keeping database and PaaS passwords out of its process memory. Control Center's Deploy tab sends env var key names only (never values) to the browser, streams `.env` inputs over body/stdin, and refuses to render build logs if env values cannot be read for masking.
