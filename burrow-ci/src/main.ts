@@ -4,8 +4,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CLOUD, CREDS_FILE, HISTORY_FILE, LOG_DIR, SETUP_TOKEN_FILE, STATE_DIR, STATE_FILE, config, loadCreds } from "./config.ts";
-import { RUNNER_LABELS, appManifest, planEvictions, planSpawns, verifySignature, wantsBurrow } from "./core.ts";
-import { buildImage, cacheVolume, cacheVolumes, ensureNetwork, followLogs, imageExists, listRunners, removeVolume, startRunner, stop } from "./docker.ts";
+import { RUNNER_LABELS, appManifest, planSpawns, verifySignature, wantsBurrow } from "./core.ts";
+import { buildImage, ensureNetwork, followLogs, imageExists, listRunners, startRunner, stop } from "./docker.ts";
 import { App, convertManifest, type Repo, type WorkflowJob } from "./github.ts";
 import { checkIsolation, type Isolation } from "./isolation.ts";
 
@@ -32,7 +32,6 @@ const policyAt = new Map<string, number>();
 let app: App | null = null;
 let isolation: Isolation | null = null;
 let building = false;
-let cacheUse: Record<string, number> = {};
 let lastReconcile = 0;
 let reconcileTry = 0;
 let reconciling = false;
@@ -51,7 +50,7 @@ function saveState() {
     const s = {
       updatedAt: new Date().toISOString(), pid: process.pid, app: app ? app.creds.slug : null, maxJobs: config.maxJobs,
       building, isolation, lastReconcile: lastReconcile ? new Date(lastReconcile).toISOString() : null,
-      runners: [...runners.values()], pending: [...pending], queued: [...queued.values()], cacheUse,
+      runners: [...runners.values()], pending: [...pending], queued: [...queued.values()],
     };
     writeFileSync(STATE_FILE, JSON.stringify(s, null, 2), { mode: 0o600 });
   }, 500);
@@ -182,7 +181,6 @@ async function spawn(job: Job) {
     const r = await startRunner(name, job.repoId, job.repo, jit.encoded_jit_config);
     if (!r.ok) throw new Error(`docker run failed: ${r.out.slice(-300)}`);
     runners.set(name, { name, repo: job.repo, repoId: job.repoId, inst: job.inst, runnerId, state: "waiting", startedAt: Date.now() });
-    cacheUse[cacheVolume(job.repoId)] = Date.now();
     followLogs(name, `${LOG_DIR}/${name}.log`);
     log(`started ${name} for ${job.repo}`);
   } catch (e) {
@@ -203,10 +201,12 @@ async function retire(r: Runner, reason: string) {
 }
 
 // Docker is the truth for which runners exist; a vanished container means the job (or the runner) is done.
+// Every job write lands in the container's writable layer (no volumes), so its --size is the job's whole disk use.
+const DISK_CHECK_MS = 15_000;
 let lastDiskCheck = 0;
 async function sync() {
   const now = Date.now();
-  const withSize = runners.size > 0 && now - lastDiskCheck > MIN;
+  const withSize = runners.size > 0 && now - lastDiskCheck > DISK_CHECK_MS;
   const live = await listRunners(withSize);
   if (!live) return;
   if (withSize) lastDiskCheck = now;
@@ -224,7 +224,6 @@ async function sync() {
     if (!r) {
       // Left over from before a restart: let it finish its job, the 6 h cap still applies.
       runners.set(c.name, { name: c.name, repo: c.repo, repoId: c.repoId, inst: 0, state: "busy", startedAt: now });
-      cacheUse[cacheVolume(c.repoId)] = now;
       continue;
     }
     const age = now - r.startedAt;
@@ -233,21 +232,8 @@ async function sync() {
     else if (r.state === "busy" && age > JOB_MAX_MS) await retire(r, "job ran past 6 h");
     else if (r.state === "waiting" && ((age > IDLE_STOP_MS && !repoQueued) || age > WAIT_MAX_MS)) await retire(r, "no job picked up");
   }
-  if (finished) {
-    await evictCaches();
-    void schedule();
-  }
+  if (finished) void schedule();
   saveState();
-}
-
-async function evictCaches() {
-  const vols = (await cacheVolumes()).map((v) => ({ ...v, lastUsed: cacheUse[v.name] ?? 0 }));
-  const inUse = new Set([...runners.values()].map((r) => cacheVolume(r.repoId)));
-  for (const name of planEvictions(vols, inUse, config.cacheRepoBytes, config.cacheTotalBytes)) {
-    const r = await removeVolume(name);
-    log(r.ok ? `evicted cache ${name}` : `cache eviction failed for ${name}: ${r.out}`);
-    if (r.ok) delete cacheUse[name];
-  }
 }
 
 // Webhooks can be missed (restart, outage). Sweep every repo for queued burrow jobs and drop stale ones.
@@ -348,6 +334,8 @@ async function setup(req: IncomingMessage, res: ServerResponse, url: URL) {
 
 // ---------- HTTP ----------
 const MAX_BODY = 2 * 1024 * 1024;
+// GitHub gives each delivery a unique id; a replayed signed body is dropped.
+const seenDeliveries = new Set<string>();
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   if (req.method === "GET" && url.pathname === "/health") return void res.writeHead(200).end("ok");
@@ -364,6 +352,11 @@ const server = createServer((req, res) => {
     const body = Buffer.concat(chunks);
     if (!app) return void res.writeHead(503).end();
     if (!verifySignature(app.creds.webhookSecret, body, req.headers["x-hub-signature-256"] as string | undefined)) return void res.writeHead(401).end();
+    const delivery = req.headers["x-github-delivery"];
+    if (typeof delivery !== "string" || !delivery) return void res.writeHead(400).end();
+    if (seenDeliveries.has(delivery)) return void res.writeHead(202).end();
+    seenDeliveries.add(delivery);
+    if (seenDeliveries.size > 1000) seenDeliveries.delete(seenDeliveries.values().next().value!);
     res.writeHead(202).end();
     try {
       onEvent(String(req.headers["x-github-event"] ?? ""), JSON.parse(body.toString("utf8")) as Payload);
@@ -388,9 +381,6 @@ function housekeeping() {
 async function start() {
   mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
   mkdirSync(CREDS_FILE.replace(/\/[^/]+$/, ""), { recursive: true, mode: 0o700 });
-  try {
-    cacheUse = (JSON.parse(readFileSync(STATE_FILE, "utf8")) as { cacheUse?: Record<string, number> }).cacheUse ?? {};
-  } catch {}
   loadApp();
   housekeeping();
   await ensureNetwork().catch((e) => log(String(e)));

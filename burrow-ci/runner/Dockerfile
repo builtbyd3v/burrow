@@ -37,14 +37,7 @@ RUN curl -fsSL "https://github.com/actions/runner/releases/download/v${RUNNER_VE
 COPY --chmod=755 entrypoint.sh /usr/local/bin/burrow-runner
 COPY --chmod=755 probe.sh /usr/local/bin/burrow-probe
 
-# One cache volume per repo is mounted at /home/runner/.cache; point the package managers at it.
-ENV LANG=en_US.UTF-8 ImageOS=ubuntu24 \
-    XDG_CACHE_HOME=/home/runner/.cache \
-    npm_config_cache=/home/runner/.cache/npm \
-    npm_config_store_dir=/home/runner/.cache/pnpm-store \
-    YARN_CACHE_FOLDER=/home/runner/.cache/yarn \
-    PIP_CACHE_DIR=/home/runner/.cache/pip \
-    GOMODCACHE=/home/runner/.cache/go-mod \
-    COREPACK_HOME=/home/runner/.cache/corepack
+# No cache is shared between jobs: every package-manager cache lives in the container and goes with it.
+ENV LANG=en_US.UTF-8 ImageOS=ubuntu24
 USER runner
 ENTRYPOINT ["/usr/local/bin/burrow-runner"]

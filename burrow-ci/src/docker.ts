@@ -1,5 +1,5 @@
-// Docker CLI calls (execFile, no shell). Job containers get no socket, no host mounts except their repo's
-// cache volume, no capabilities, a generic user and hostname, and only the firewalled burrow-ci network.
+// Docker CLI calls (execFile, no shell). Job containers get no socket, no host mounts or volumes, no capabilities,
+// a generic user and hostname, and only the firewalled burrow-ci network. Nothing a job writes outlives it.
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { config } from "./config.ts";
@@ -13,8 +13,6 @@ export function docker(args: string[], timeoutMs = 60_000, env?: NodeJS.ProcessE
     );
   });
 }
-
-export const cacheVolume = (repoId: number) => `burrow-ci-cache-${repoId}`;
 
 export async function ensureNetwork(): Promise<void> {
   if ((await docker(["network", "inspect", config.network])).ok) return;
@@ -39,14 +37,14 @@ export function jailArgs(): string[] {
   ];
 }
 
+export function runnerArgs(name: string, repoId: number, repo: string): string[] {
+  return ["run", "-d", "--rm", "--name", name, "--label", `burrow-ci.job=${name}`, "--label", `burrow-ci.repo=${repoId}`, "--label", `burrow-ci.repo-name=${repo}`,
+    ...jailArgs(), "-e", "BURROW_JIT", config.image];
+}
+
 // The JIT config rides in the docker CLI's environment (-e NAME without a value), never on a command line.
 export async function startRunner(name: string, repoId: number, repo: string, jit: string): Promise<Out> {
-  return docker(
-    ["run", "-d", "--rm", "--name", name, "--label", `burrow-ci.job=${name}`, "--label", `burrow-ci.repo=${repoId}`, "--label", `burrow-ci.repo-name=${repo}`,
-      ...jailArgs(), "-v", `${cacheVolume(repoId)}:/home/runner/.cache`, "-e", "BURROW_JIT", config.image],
-    60_000,
-    { ...process.env, BURROW_JIT: jit },
-  );
+  return docker(runnerArgs(name, repoId, repo), 60_000, { ...process.env, BURROW_JIT: jit });
 }
 
 // Follows a container's output into a log file until it exits (and is removed by --rm).
@@ -70,15 +68,6 @@ export async function listRunners(withSize = false): Promise<Running[] | null> {
 }
 
 export const stop = (name: string) => docker(["stop", "-t", "10", name], 30_000);
-
-export async function cacheVolumes(): Promise<Array<{ name: string; bytes: number }>> {
-  const r = await docker(["system", "df", "-v", "--format", "json"], 120_000);
-  if (!r.ok) return [];
-  const vols = (JSON.parse(r.out) as { Volumes?: Array<{ Name: string; Size: string }> }).Volumes ?? [];
-  return vols.filter((v) => v.Name.startsWith("burrow-ci-cache-")).map((v) => ({ name: v.Name, bytes: parseSize(v.Size) }));
-}
-
-export const removeVolume = (name: string) => docker(["volume", "rm", name], 60_000);
 
 export async function imageExists(): Promise<boolean> {
   return (await docker(["image", "inspect", config.image], 15_000)).ok;

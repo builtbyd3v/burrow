@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { appManifest, parseSize, planEvictions, planSpawns, rewriteRunsOn, verifySignature, wantsBurrow } from "../src/core.ts";
-import { jailArgs } from "../src/docker.ts";
+import { appManifest, parseSize, planSpawns, rewriteRunsOn, verifySignature, wantsBurrow } from "../src/core.ts";
+import { jailArgs, runnerArgs } from "../src/docker.ts";
 import { appJwt } from "../src/github.ts";
 
 test("takes only jobs that ask for burrow and nothing the runner lacks", () => {
@@ -47,18 +47,6 @@ test("a waiting runner of the same repo covers one queued job", () => {
   assert.deepEqual(planSpawns(q, [{ repo: "o/b", state: "waiting" }], 2), ["o/a"], "another repo's runner cannot take it");
 });
 
-test("cache eviction: oversized repo caches first, then least recently used, never in-use ones", () => {
-  const G = 1e9;
-  const vols = [
-    { name: "c-1", bytes: 4 * G, lastUsed: 5 },
-    { name: "c-2", bytes: 2 * G, lastUsed: 1 },
-    { name: "c-3", bytes: 2 * G, lastUsed: 2 },
-    { name: "c-4", bytes: 2 * G, lastUsed: 3 },
-  ];
-  assert.deepEqual(planEvictions(vols, new Set(), 3 * G, 100 * G), ["c-1"]);
-  assert.deepEqual(planEvictions(vols, new Set(), 3 * G, 4 * G), ["c-1", "c-2"]);
-  assert.deepEqual(planEvictions(vols, new Set(["c-1", "c-2"]), 3 * G, 4 * G), ["c-3", "c-4"]);
-});
 
 test("parses docker sizes", () => {
   assert.equal(parseSize("0B"), 0);
@@ -114,4 +102,10 @@ test("job containers: jailed network, no host search domains, no privileges, no 
   assert.equal(after("--cap-drop"), "ALL");
   assert.equal(after("--security-opt"), "no-new-privileges");
   assert.ok(!a.includes("-v") && !a.includes("--privileged") && !a.join(" ").includes("docker.sock"));
+});
+
+test("runner containers mount nothing, so no job write outlives the job or escapes the disk cap", () => {
+  const a = runnerArgs("burrow-x", 1, "o/a");
+  assert.ok(!a.some((x) => x === "-v" || x === "--volume" || x === "--mount" || x.startsWith("--mount=") || x.startsWith("--volume=") || x === "--tmpfs"));
+  assert.equal(a.at(-1), "burrow-ci-runner:latest");
 });

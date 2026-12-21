@@ -1,4 +1,4 @@
-// Pure decisions for burrow-ci: which jobs we take, when to start a runner, which caches to evict.
+// Pure decisions for burrow-ci: which jobs we take, when to start a runner.
 // No I/O here, so every rule is unit tested (test/core.test.ts).
 import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -38,27 +38,6 @@ export function planSpawns(queued: readonly QueuedJob[], runners: readonly Runne
     total++;
   }
   return spawns;
-}
-
-export type CacheVolume = { name: string; bytes: number; lastUsed: number };
-
-// Evict a repo cache that grew past its own cap, then the least recently used ones until the total fits.
-// Volumes in use by a running job are never touched.
-export function planEvictions(vols: readonly CacheVolume[], inUse: ReadonlySet<string>, perRepoMax: number, totalMax: number): string[] {
-  const out: string[] = [];
-  const keep: CacheVolume[] = [];
-  for (const v of vols) {
-    if (!inUse.has(v.name) && v.bytes > perRepoMax) out.push(v.name);
-    else keep.push(v);
-  }
-  let total = keep.reduce((s, v) => s + v.bytes, 0);
-  for (const v of [...keep].sort((a, b) => a.lastUsed - b.lastUsed)) {
-    if (total <= totalMax) break;
-    if (inUse.has(v.name)) continue;
-    out.push(v.name);
-    total -= v.bytes;
-  }
-  return out;
 }
 
 // Docker prints sizes in decimal units: "0B", "12.5kB", "1.2MB", "3.4GB".

@@ -21,8 +21,6 @@ const KEYS = [
   "BURROW_CI_JOB_MEMORY",
   "BURROW_CI_JOB_CPUS",
   "BURROW_CI_JOB_DISK_GB",
-  "BURROW_CI_CACHE_REPO_GB",
-  "BURROW_CI_CACHE_TOTAL_GB",
   "BURROW_CI_PORT",
 ] as const;
 
@@ -57,8 +55,6 @@ export const config = {
   jobMemory: get("BURROW_CI_JOB_MEMORY", "3g"),
   jobCpus: get("BURROW_CI_JOB_CPUS", "6"),
   jobDiskBytes: num("BURROW_CI_JOB_DISK_GB", 15) * 1e9,
-  cacheRepoBytes: num("BURROW_CI_CACHE_REPO_GB", 3) * 1e9,
-  cacheTotalBytes: num("BURROW_CI_CACHE_TOTAL_GB", 12) * 1e9,
   image: "burrow-ci-runner:latest",
   network: "burrow-ci",
   bridge: "burrow-ci0",
