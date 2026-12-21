@@ -2,8 +2,8 @@
 
 ## TL;DR
 - Burrow evolved from an initial two-PC WSL2 coding cloud into a full self-hosted platform across MiniDev, Dev, and MacBook with a Next.js 16 Control Center PWA, native Swift `Burrow.app`, zero-dependency `burrow-mcp` server, and CI guardrails.
-- Every major component from Batch 1 through Batch 4B and PRs #1 through #6 is deployed and verified live.
-- Explicitly cut items (kept out on purpose to minimize surface area and RAM): Jellyfin, self-hosted GitHub Actions runner, ComfyUI, Syncthing, TypeWhisper, Diun push alerts, Colima, Sunshine on MacBook, and Moonlight Web.
+- Every major component from Batch 1 through Batch 4B, Tandem, `x-mcp`, Dust 3D, and Nemotron decision model is deployed and verified live.
+- Explicitly cut items (kept out on purpose to minimize surface area and RAM): Jellyfin, self-hosted GitHub Actions runner, Syncthing, TypeWhisper, Diun push alerts, Colima, and Sunshine on MacBook. (ComfyUI was later added on demand for Dust 3D only, and password-protected Moonlight Web Stream v3.0.2 replaced the old `:3032` container for Tandem/iOS.)
 - Key architectural lessons and resolved bugs are recorded below so future changes never repeat them.
 
 ---
@@ -24,8 +24,11 @@
    - Configured Dev zero-idle (`ApolloService` Manual, trigger-less WSL task, Gaming Mode stops Apollo + WSL2) and solved S5 Wake-on-LAN across WSL2 mirrored networking.
    - Replaced letterboxed Moonlight Web (`:3032`) with native Moonlight fullscreen via `burrow-stream` (`HEVC RExt 4:4:4`, 120 Hz, SudoVDA native Retina sizing) and built native Swift `/Applications/Burrow.app`.
    - Added Coolify GitHub App quick-deploy (`deploy-repo` + Deploy tab repo picker, write-only `.env` vars, edit/delete CRUD, fail-closed log masking).
-   - Shipped zero-dependency Node 24 TypeScript `burrow-mcp` Streamable HTTP server with 7 allowlisted tools and 14 unit tests.
-   - Added GitHub Actions CI (`ci.yml` + `react-doctor`), zero-dependency `.githooks/pre-commit`, boot-time `:3041` MCP bind fix, and `Burrow.app` offline/502 retry backoff + 10 s load timeout.
+   - Shipped zero-dependency Node 24 TypeScript `burrow-mcp` Streamable HTTP server (now 11 allowlisted tools and 19 unit tests) and isolated `x-mcp` (9 tools, SQLite spend ledger, 31 unit tests).
+   - Added GitHub Actions CI (`ci.yml` + `react-doctor`), zero-dependency `.githooks/pre-commit`, boot-time `:3041` MCP bind fix, and `Burrow.app` v1.2 offline/502 retry backoff + 10 s load timeout + emergency plug cut.
+5. **Tandem, Mobile, On-Demand AI & Power Controls**
+   - Shipped Tandem UI (`/tandem`), Burrow iOS/iPadOS app v1.1, password-protected `moonlight-web-stream:v3.0.2` (`:3050`), Private Mode, screen lock/unlock + 1Password unlock, one-time auto-login, Restart/Shut down, Voice Monkey plug cut, Cap (`cap.<domain>`), Dust 3D on Dev ComfyUI (`:8188`), and Nemotron 3.5 Decision 8B (`/v1/systemone`).
+   - Updated MiniDev RGB off task to use the `OpenRGB` service (`minidev-lights-off.ps1`) so GPU, RAM DIMMs, and board all stay dark after boot.
 
 ---
 
@@ -33,13 +36,12 @@
 
 - Jellyfin
 - Self-hosted GitHub Actions runner
-- ComfyUI
 - Syncthing
 - TypeWhisper
 - Diun container update push alerts
 - Colima on MacBook (replaced by standalone Docker CLI targeting MiniDev)
 - Sunshine on MacBook
-- Moonlight Web (replaced by native Moonlight + `burrow://` launcher)
+- Unauthenticated Moonlight Web (`:3032`; replaced by password-protected `moonlight-web-stream:v3.0.2` on Serve `:3050`)
 
 ---
 
@@ -59,3 +61,4 @@
 12. **Root `.gitignore` `logs/` hid API routes**: Matched `control-center/app/api/*/logs/route.ts`; anchored to `/logs/`.
 13. **Fresh-checkout typecheck**: `tsc --noEmit` alone fails on generated Next.js route types; `typecheck` runs `next typegen && tsc --noEmit`.
 14. **WSL2 cannot curl its own Tailscale Serve ports**: `host-metrics.sh` reads `tailscaleCertExpiry` directly from Windows' Tailscale cert store under `/mnt/c/ProgramData/Tailscale/certs/`.
+15. **MiniDev `emergency_ro` from `ext4.vhdx` filling Windows `C:` (2026-12-21)**: Rust `target/` caches across 25 worktrees (`~/.capy`, `~/.t3`, `~/dairi-wt`) reached 238.2 GB, inflating `ext4.vhdx` to 360.66 GB while 3 orphaned `swap.vhdx` folders (~12.9 GB) and `wsl-crashes` dumps (1.43 GB) piled up in `AppData\Local\Temp`. Windows `C:` dropped to 31.56 MB free, causing `/dev/sdd` to offline on write and remount `emergency_ro` (`Input/output error`, SSH `:2222` resetting on kex, `502`/`530` publicly). Fix: clean stale temp files, `wsl --shutdown`, reboot WSL2, delete verified Cargo `target/` dirs (`CACHEDIR.TAG` + sibling `Cargo.toml`), `sudo fstrim -v /`, stop Docker cleanly, `wsl --shutdown`, then `diskpart` `compact vdisk` (`ext4.vhdx` -> 102.31 GB, `C:` -> 280.65 GB free). Also noted `weston` (WSLg) occasionally segfaulting in `rdp-backend.so` and dropping dumps into `Temp\wsl-crashes`.
