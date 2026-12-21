@@ -15,7 +15,7 @@ const fileOr404 = async (p: string) => (p in files ? files[p]! : Promise.reject(
 const deps: Deps = {
   async exec(file, args) {
     calls.push({ file, args });
-    if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-n8n\trunning\tUp 2 hours" };
+    if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-litellm\trunning\tUp 2 hours" };
     if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"work","win22":true,"wsl2222":true}' };
     if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
       return { ok: true, exitCode: 0, output: '{"state":"work","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
@@ -122,7 +122,7 @@ test("burrow_status aggregates MiniDev, Dev and containers", async () => {
   assert.equal(s.dev.apollo, "stopped");
   assert.equal(s.minidev.apollo, "running");
   assert.equal(s.minidev.mode.state, "work");
-  assert.equal(s.containers[0].name, "home-n8n");
+  assert.equal(s.containers[0].name, "home-litellm");
 });
 
 test("burrow_status skips docker ps when MiniDev is in performance mode", async () => {
@@ -154,7 +154,7 @@ test("input validation rejects bad enums and injection attempts without running 
     ["deploy_repo", { action: "deploy", repo: "someone-else/app", subdomain: "x" }],
     ["deploy_repo", { action: "deploy", repo: "app;rm -rf /", subdomain: "x" }],
     ["deploy_repo", { action: "deploy", repo: "..", subdomain: "x" }],
-    ["deploy_repo", { action: "deploy", repo: "app", subdomain: "n8n" }],
+    ["deploy_repo", { action: "deploy", repo: "app", subdomain: "www" }],
     ["deploy_repo", { action: "deploy", repo: "app", subdomain: "mcp" }],
     ["deploy_repo", { action: "deploy", repo: "app", subdomain: "Bad_Sub" }],
     ["deploy_repo", { action: "deploy", repo: "app", subdomain: "ok", branch: "--upload-pack=x" }],
@@ -197,14 +197,14 @@ test("valid calls run the right script with exact args", async () => {
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["end", "minidev"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: ["--list"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: [`${OWNER}/my-app`, "my-app", "--branch", "dev", "--port", "8080"] },
-    { file: "docker", args: ["restart", "home-n8n"] },
+    { file: "docker", args: ["restart", "home-ollama"] },
   ]);
 });
 
 test("container logs are capped at 200 lines and stripped of ANSI", async () => {
-  const r = await tool("containers", { action: "logs", name: "home-n8n", lines: 5000 });
+  const r = await tool("containers", { action: "logs", name: "home-litellm", lines: 5000 });
   assert.equal(r.content[0]!.text, "hello");
-  assert.deepEqual(calls, [{ file: "docker", args: ["logs", "--tail", "200", "home-n8n"] }]);
+  assert.deepEqual(calls, [{ file: "docker", args: ["logs", "--tail", "200", "home-litellm"] }]);
 });
 
 test("backup run refuses when Dev :2222 is closed and starts its own unit when open", async () => {

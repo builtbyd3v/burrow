@@ -16,9 +16,9 @@
    - Installed Coolify v4 + WSL2 `:2222` `ssh.socket` + 24/7 Cloudflare Tunnel, `devport`, Gaming/Coding Mode scripts, `sync-pcs`, and Synergy Ethernet LAN pinning.
 2. **Batch 1 & 2 (Mac CLI + Sandboxes + Ops Timers)**
    - Replaced Docker Desktop with standalone Mac Docker CLI + Compose contexts (`minidev` default, `dev` on demand), `demo` reverse SSH tunnel, `wake-dev`, and `wake-minidev`.
-   - Deployed SearXNG, Browserless v2 Chromium, on-demand XFCE Webtop behind Tailscale Serve HTTPS `:3021`, plus weekly Docker cleanup and 15-min `ntfy` health alert timers.
+   - Deployed SearXNG, Browserless v2 Chromium, on-demand XFCE Webtop behind Tailscale Serve HTTPS `:3021` (all three removed 2026-12-21, unused), plus weekly Docker cleanup and 15-min `ntfy` health alert timers.
 3. **Batch 3 (Shared Data Hub + GPU + Backups)**
-   - Deployed Postgres 17 + pgvector, Redis 7, Silo S3 (`pgsty/silo`), Mailpit, n8n, Ollama GPU embeddings, LiteLLM gateway, and manual AES-256 `restic` SFTP backups (`backup-minidev`).
+   - Deployed Postgres 17 + pgvector, Redis 7, Silo S3 (`pgsty/silo`), Mailpit, n8n (Redis, Silo S3, Mailpit, and n8n removed 2026-12-21, unused), Ollama GPU embeddings, LiteLLM gateway, and manual AES-256 `restic` SFTP backups (`backup-minidev`).
 4. **Batch 4 (Control Center + Native Streaming + `Burrow.app` + `burrow-mcp`)**
    - Built 6-theme Next.js 16 Control Center PWA on host systemd after removing `tecnativa/docker-socket-proxy` for stronger command isolation.
    - Configured Dev zero-idle (`ApolloService` Manual, trigger-less WSL task, Gaming Mode stops Apollo + WSL2) and solved S5 Wake-on-LAN across WSL2 mirrored networking.
@@ -53,7 +53,7 @@
 4. **Apollo apps opening on physical monitor**: Fixed with `dd_configuration_option = ensure_only_display` + `headless_mode = enabled` in `C:\Program Files\Apollo\config\sunshine.conf`.
 5. **WSL2 mirrored-network port clash on boot (`burrow-mcp`)**: Tailscale Serve `:3040` on Windows shares the port space with WSL2; moving `burrow-mcp` to `127.0.0.1:3041` eliminated boot clashes.
 6. **Coolify proxy `:443` clash**: On WSL2 mirrored networking, `:443` is already bound; removing `443` mappings in Coolify lets Traefik serve `*.<domain>` cleanly on `:80` behind Cloudflare Tunnel (`is_force_https_enabled: false` prevents redirect loops).
-7. **MinIO archived in 2026**: Replaced with `pgsty/silo:latest` (drop-in S3 API + console).
+7. **MinIO archived in 2026**: Replaced with `pgsty/silo:latest` (drop-in S3 API + console). Silo removed 2026-12-21 (empty, unused).
 8. **Nixpacks + Tailwind v4 ESM bug**: Nixpacks pinned Node 22.11, breaking Tailwind v4 ESM `require()`; switched default build pack to `railpack`.
 9. **LiteLLM OOM at 512m**: Needs `1.5g` cap (~1.2 GB steady in single-worker mode) and `dangerously_permit_weak_or_unset_master_key: true` for keyless private tailnet use.
 10. **Coolify API token pipe (`|`)**: Breaks unquoted `.env` sourcing; store `COOLIFY_API_TOKEN` single-quoted in `~/cloud/.env`.

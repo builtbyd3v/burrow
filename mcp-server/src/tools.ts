@@ -15,9 +15,9 @@ const DUST_POLL_MS = 2_000;
 export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
 const ZONE = process.env.BURROW_DOMAIN || "example.com";
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
-const RESERVED = ["n8n", "demo", "www", "mcp", "x"];
+const RESERVED = ["demo", "www", "mcp", "x"];
 // Non-critical containers: never Coolify core, Postgres, or anything outside Docker (t3code is a systemd unit).
-export const RESTARTABLE = ["home-n8n", "home-redis", "home-s3", "home-mailpit", "home-ollama", "home-litellm", "browserless", "searxng", "webtop"];
+export const RESTARTABLE = ["home-ollama", "home-litellm"];
 const LOGGABLE = [...RESTARTABLE, "home-postgres", "coolify", "coolify-proxy"];
 const MAX_LOG_LINES = 200;
 

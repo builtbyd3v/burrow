@@ -43,7 +43,7 @@ const leaveKey=i=>'burrow:end-on-leave:'+hostKey[i]
 const gb=v=>v>=2**40?(v/2**40).toFixed(1)+' TB':round(v/GiB)+' GB'
 const per=(v,k)=>Number.isFinite(v)?v/k:null
 const fmtRate=bps=>!Number.isFinite(bps)||bps<512?'0 KB/s':bps<1024?round(bps)+' B/s':bps<1048576?(bps/1024).toFixed(bps<10240?1:0)+' KB/s':(bps/1048576).toFixed(1)+' MB/s'
-const KEY_BOXES=['home-n8n','home-postgres','home-ollama','home-litellm','coolify-proxy']
+const KEY_BOXES=['home-postgres','home-ollama','home-litellm','coolify-proxy']
 // Unknown is its own state: no data yet, or a probe failed. It never reads as on or off.
 function blank(i){return {known:false,up:false,mode:null,locked:null,starting:false,live:false,apollo:false,private:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
 // The only seam between /api/overview and the views: everything renders from s.hosts.

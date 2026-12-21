@@ -9,14 +9,14 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
  const dns=v=>typeof v==='string'&&DNS.test(v)?v:''
  const MINI=dns(cfg.minidev),ZONE=dns(cfg.zone)
  const CORE=Array.isArray(cfg.coreContainers)?cfg.coreContainers.filter(n=>typeof n==='string'):['coolify','coolify-db','coolify-redis','coolify-proxy','coolify-sentinel','coolify-proxy-error-pages']
- const KEY=['home-n8n','home-postgres','home-ollama','home-litellm','coolify-proxy']
- const SERVICES=[['n8n',ZONE&&`https://n8n.${ZONE}`],['Coolify',MINI&&`http://${MINI}:8000`],['S3 Console',MINI&&`http://${MINI}:9001`],['Mailpit',MINI&&`http://${MINI}:8025`],['Webtop',MINI&&`https://${MINI}:3021`],['SearXNG',MINI&&`http://${MINI}:8888`]]
- const ROUTES=[['n8n','n8n on :5678'],['mcp','Burrow MCP on :3041'],['demo','demo tunnel on :18080'],['*','Coolify Traefik on :80']]
- const RESERVED=['n8n','demo','www','mcp','x']
+ const KEY=['home-postgres','home-ollama','home-litellm','coolify-proxy']
+ const SERVICES=[['Coolify',MINI&&`http://${MINI}:8000`]]
+ const ROUTES=[['mcp','Burrow MCP on :3041'],['demo','demo tunnel on :18080'],['*','Coolify Traefik on :80']]
+ const RESERVED=['demo','www','mcp','x']
  const PACK={railpack:'Railpack',nixpacks:'Nixpacks',static:'Static',dockerfile:'Dockerfile',dockercompose:'Compose'}
  const DEPLOY_PACKS=['railpack','nixpacks','static','dockerfile','dockercompose'],EDIT_PACKS=['railpack','nixpacks','dockerfile','static']
  const FIELDS=['subdomain','git_branch','build_pack','ports_exposes','base_directory','build_command','start_command']
- const STACKS=['batch2-sandboxes','batch3-hub'],STACK_NAMES=['Sandboxes','Hub'],PCS=['MiniDev','Dev']
+ const STACKS=['batch3-hub'],STACK_NAMES=['Hub'],PCS=['MiniDev','Dev']
  // Memory only: nothing here reaches storage or the console. Env values live only in the form's textarea.
  const u={s:null,busy:new Map(),doing:new Map(),done:new Map(),notes:new Map(),all:false,swap:{stack:0,dest:1,dry:true},detail:new Map(),gh:null,ghLoading:false,cap:null,capSeq:0,log:{key:'',text:'',timer:0},pick:0,css:false}
  const CSS=`.sheet a.ut-a{display:inline-flex;justify-content:center;align-items:center;gap:7px;border-radius:10px;min-height:36px;padding:7px 12px;font-size:13px;font-weight:550;background:var(--btn,var(--weak));color:inherit;text-decoration:none;white-space:nowrap;transition:background .2s}
@@ -201,7 +201,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    +`<div class="links">${SERVICES.map(([n,h])=>h&&!g?link(h,n):b('none',html(n),'out','act','disabled')).join('')}</div>`
    +row('Backup to Dev D:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',(busy?'aria-busy="true" ':'')+off(hb||!ready(s)))+b('log','Log','line','act'))
    +(u.notes.get('backup')?.ok===false?note('backup'):'')
-   +row('Swap stack',html(u.busy.get('swap')||u.notes.get('swap')?.text||'Sandboxes or Hub'),b('swap','Configure','tune'))
+   +row('Swap stack',html(u.busy.get('swap')||u.notes.get('swap')?.text||'Hub'),b('swap','Configure','tune'))
    +capCard(g)
    +`<div class="between"><h2>${u.all?'All':'Key'} containers</h2>${b('all',u.all?'Key only':'All containers','','quiet')}</div>`
    +(list.length?`<p class="ut-hint">${running} of ${list.length} running</p>`:'')
@@ -368,7 +368,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const fd=fields(f),changed={}
   for(const n of FIELDS){const v=String(fd.get(n)??'');if(v!==d.app[n])changed[n]=v}
   // Only changed fields are checked and sent: an untouched custom domain, port list or compose pack stays valid.
-  if(changed.subdomain!==undefined&&(!SUB.test(changed.subdomain)||RESERVED.includes(changed.subdomain)))return formError(f,'Subdomain: lowercase letters, digits, inner dashes. n8n, demo, www, mcp and x are reserved.')
+  if(changed.subdomain!==undefined&&(!SUB.test(changed.subdomain)||RESERVED.includes(changed.subdomain)))return formError(f,'Subdomain: lowercase letters, digits, inner dashes. demo, www, mcp and x are reserved.')
   const br=changed.git_branch,port=changed.ports_exposes
   if(br!==undefined&&(!BRANCH.test(br)||br.startsWith('-')||br.includes('..')))return formError(f,'Enter a valid branch.')
   if(port!==undefined&&(!/^\d{1,5}$/.test(port)||+port<1||+port>65535))return formError(f,'Port must be 1 to 65535.')

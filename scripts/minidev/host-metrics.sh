@@ -11,7 +11,7 @@ IFS=, read -r gn gt gu gT gutil gpow <<<"${gpu//, /,}"
 net_rx=; net_tx=
 read -r net_rx net_tx < <(awk 'NR>2{gsub(/:/," "); if($1 ~ /^(eth|en|wl)/){rx+=$2; tx+=$10; n=1}} END{if(n) printf "%.0f %.0f\n", rx, tx}' "${BURROW_PROC_NET_DEV:-/proc/net/dev}" 2>/dev/null) || true
 cf=false; systemctl is-active --quiet cloudflared-minidev && cf=true
-# Tailscale Serve ports (Control Center :443, Webtop :3021) are not reachable from inside WSL2,
+# Tailscale Serve ports (Control Center :443) are not reachable from inside WSL2,
 # so read the cert tailscaled serves on every port straight from its Windows cert store.
 crt=/mnt/c/ProgramData/Tailscale/certs/$TS.crt
 exp=$(openssl x509 -in "$crt" -noout -enddate 2>/dev/null | sed -n "s/^notAfter=//p" || true)
