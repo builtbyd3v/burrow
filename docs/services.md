@@ -1,10 +1,10 @@
 # Burrow Services Catalog
 
 ## TL;DR
-- **Core PaaS**: Coolify v4.7.10 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
+- **Core PaaS**: Coolify v4.7.13 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
 - **Batch 2 (Sandboxes on MiniDev)**: SearXNG (`:8888`), Browserless v2 Chromium (`:3010`), Webtop Ubuntu XFCE (`:3021` HTTPS, stopped by default), plus weekly cleanup and 15-min health alert systemd timers.
 - **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`), Redis 7 (`:6379`), Silo S3 (`:9000/:9001`), Mailpit (`:1025/:8025`), n8n (`https://n8n.<domain>`), Ollama (`:11434`, GPU embeddings), LiteLLM (`:4000`), and manual encrypted `restic` backups to Dev `D:`.
-- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`, `/?classic=1` keeps the old dashboard), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), native Swift `/Applications/Burrow.app` 1.1 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp`.
+- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`, `/?classic=1` keeps the old dashboard), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), `moonlight-web-stream` v3.0.2 (`:3050` HTTPS), native Swift `/Applications/Burrow.app` 1.2 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp` + `x-mcp`.
 - **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
 
 ---
@@ -16,8 +16,9 @@
 | Control Center PWA | `https://minidev.tailnet.ts.net` (`127.0.0.1:3030` -> Serve `:443`) | Tailscale HTTPS | 512M | systemd `home-control-center.service` (`~/cloud/control-center`) |
 | Burrow MCP | `https://mcp.example.com/mcp` (tunnel) and `https://minidev.tailnet.ts.net:3040/mcp` (Serve `:3040`), both -> `127.0.0.1:3041`, `GET /health` | Public + Bearer token | 128M | systemd user unit `burrow-mcp.service` (`~/cloud/burrow-mcp`) |
 | X MCP | `https://x.example.com/mcp` (tunnel) -> `127.0.0.1:3043`, `GET /health`, `GET /x/callback` (one-time login) | Public + Bearer token | 128M | systemd user unit `x-mcp.service` (`~/cloud/x-mcp`) |
-| Coolify Dashboard | `http://minidev.tailnet.ts.net:8000` | Tailscale / LAN | - | Coolify v4.7.10 (`host.docker.internal:2222`) |
+| Coolify Dashboard | `http://minidev.tailnet.ts.net:8000` | Tailscale / LAN | - | Coolify v4.7.13 (`host.docker.internal:2222`) |
 | Coolify Proxy (Traefik v3.7) | `*.example.com` -> tunnel -> `:80` (also `:8080`) | Public (Cloudflare) | - | Config in Coolify DB + `/data/coolify/proxy/docker-compose.yml`. No `:443` binding (taken on WSL2 mirrored networking) |
+| Cap (self-hosted screen recorder) | `https://cap.example.com`, `https://cap-s3.example.com` (via Traefik `:80`) | Public (Cloudflare) | - | Live `~/cloud/cap/docker-compose.yml` (`cap-web`, `media-server`, `mysql`, `minio`) |
 | SearXNG | `http://minidev.tailnet.ts.net:8888` (`/search?q=...&format=json`) | Tailscale / LAN | 512m | `compose/batch2-sandboxes/docker-compose.yml` |
 | Browserless v2 | `ws://minidev.tailnet.ts.net:3010` (`/content`, `/screenshot`) | Tailscale / LAN | 2.5g | `compose/batch2-sandboxes/docker-compose.yml` |
 | Webtop (XFCE) | `https://minidev.tailnet.ts.net:3021` (`:3020` -> Serve `:3021`) | Tailscale HTTPS | 2g (0 MB idle) | `compose/batch2-sandboxes/docker-compose.yml` (`restart: "no"`) |
@@ -146,7 +147,7 @@
     }
   }
   ```
-- **Deploy & tests**: `mcp-server/deploy.sh` runs all 15 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
+- **Deploy & tests**: `mcp-server/deploy.sh` runs all 19 `node --test` assertions, syncs to `~/cloud/burrow-mcp`, restarts `burrow-mcp.service`, waits for `/health`, and configures Tailscale Serve `:3040`.
 
 ## X MCP (`x-mcp`)
 
@@ -155,7 +156,7 @@
 - **Spend guard** (`x-mcp/src/guard.ts`): rates from the X pay-per-use pricing page in one `RATES` object (post read $0.005, user read $0.010, owned read $0.001, post $0.015, post with URL $0.20, delete counted at $0.010). Before each request it reserves the worst case (`max_results` x rate) in SQLite and refuses past a cap; after it, it settles the real count. Caps in `.env`: `X_DAILY_READ_CAP_USD` (1.00), `X_DAILY_POST_CAP` (10 posts + deletes), `X_TOTAL_CAP_USD` (90, lifetime), `X_MAX_RESULTS_DEFAULT` (10), `X_MAX_RESULTS_HARD` (25). Days reset at 00:00 UTC. `post_tweet` refuses links and bare domains unless `allow_url: true`.
 - **X auth**: OAuth 2.0 Authorization Code + PKCE (bookmarks need it; OAuth 1.0a token exchange does not grant `bookmark.read`). Scopes `tweet.read tweet.write users.read bookmark.read offline.access`. Login: `cd ~/cloud/x-mcp && npm run login` prints the authorize URL; X redirects to `https://x.<domain>/x/callback`. Tokens in `~/cloud/x-mcp/tokens.json` (mode 600), refreshed single-flight and written atomically. Ledger: `~/cloud/x-mcp/ledger.db`.
 - **Client config**: claude.ai, Duet, Desktop and mobile: Settings > Connectors > custom, URL `https://x.example.com/mcp`, header `Authorization: Bearer <X_MCP_TOKEN>`. Claude Code: `{"type": "http", "url": "https://x.example.com/mcp", "headers": {"Authorization": "Bearer ${X_MCP_TOKEN}"}}`.
-- **Deploy & tests**: `x-mcp/deploy.sh` runs the `node --test` suite, requires `X_MCP_TOKEN` and warns when `X_CLIENT_ID` is missing in `.env` (never writes or prints it; the server reads `.env` only at start, so rerun it after adding X keys), syncs `src/` to `~/cloud/x-mcp`, restarts `x-mcp.service`, and waits for `/health`.
+- **Deploy & tests**: `x-mcp/deploy.sh` runs the `node --test` suite (31 tests), requires `X_MCP_TOKEN` and warns when `X_CLIENT_ID` is missing in `.env` (never writes or prints it; the server reads `.env` only at start, so rerun it after adding X keys), syncs `src/` to `~/cloud/x-mcp`, restarts `x-mcp.service`, and waits for `/health`.
 
 ## iPhone & iPad Control MCP (MacBook Pro)
 
@@ -170,6 +171,7 @@
 - `home-control-center.service`: Next.js 16 Control Center on `127.0.0.1:3030` (`MemoryMax=512M`, `EnvironmentFile=~/cloud/.env`).
 - `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
 - `x-mcp.service` (user unit): X MCP server on `127.0.0.1:3043` (`MemoryMax=128M`, `UMask=0077`).
+- `openbot.service` (system, 3G cap; see table above) plus non-Burrow user units `capy-dock.service` and `t3code.service` (`:3773`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
 - `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Performance Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
@@ -179,9 +181,11 @@
 - `:3021` -> `http://127.0.0.1:3020` (Webtop HTTPS, required by Selkies)
 - `:3040` -> `http://127.0.0.1:3041` (Burrow MCP)
 - `:3050` -> `http://127.0.0.1:3051` (Moonlight Web Stream, password login)
+- `:3100` -> `http://127.0.0.1:3098` (configured in Serve; backend runs on demand)
 - **Important**: Never run `tailscale serve reset` on MiniDev; remove individual ports with `tailscale serve --https=<port> off`. WSL2 cannot curl its own Tailscale Serve ports locally; test Serve URLs from MacBook or phone.
 
-## Backups & Multi-Agent Config Sync
+## Backups, Disk Hygiene & Multi-Agent Config Sync
 
 - **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Performance Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
+- **Disk hygiene (`ext4.vhdx` compaction)**: Deleting files inside WSL2 does not shrink `ext4.vhdx` on Windows `C:`. After pruning large caches (for example, Rust `target/` dirs across `~/.capy` and `~/.t3` worktrees), run `sudo fstrim -v /`, stop Docker cleanly, run `wsl --shutdown`, and compact `ext4.vhdx` with Windows `diskpart` (`attach vdisk readonly` -> `compact vdisk` -> `detach vdisk`). Stale WSL2 `swap.vhdx` folders and `wsl-crashes` dumps also accumulate in `C:\Users\<user>\AppData\Local\Temp\`.
 - **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every 30 minutes and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
