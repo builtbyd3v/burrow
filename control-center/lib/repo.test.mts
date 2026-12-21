@@ -85,7 +85,7 @@ eq(validateAppPatch({ subdomain: " My-App ", git_branch: "feat/x", build_pack: "
 });
 eq(validateAppPatch({}), { patch: {}, error: null });
 eq(validateAppPatch({ subdomain: "mcp" }).error, `mcp.${ZONE} is reserved by the tunnel`);
-eq(validateAppPatch({ subdomain: "N8N" }).error, `n8n.${ZONE} is reserved by the tunnel`);
+eq(validateAppPatch({ subdomain: "WWW" }).error, `www.${ZONE} is reserved by the tunnel`);
 eq(validateAppPatch({ subdomain: "x" }).error, `x.${ZONE} is reserved by the tunnel`);
 eq(validateAppPatch({ subdomain: "-bad" }).error, "subdomain: lowercase letters, digits, inner dashes");
 eq(validateAppPatch({ ports_exposes: "70000" }).error, "ports_exposes must be a port number (1-65535)");

@@ -14,14 +14,9 @@ const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) 
 type ViewProps = { data: Overview | null; reload: () => void };
 
 const SERVICES = [
-  { label: "n8n", href: `https://n8n.${ZONE}` },
   { label: "Coolify", href: `http://${TS}:8000` },
-  { label: "S3 Console", href: `http://${TS}:9001` },
-  { label: "Mailpit", href: `http://${TS}:8025` },
-  { label: "Webtop", href: `https://${TS}:3021` },
-  { label: "SearXNG", href: `http://${TS}:8888` },
 ];
-const KEY_CONTAINERS = ["home-n8n", "home-postgres", "home-ollama", "home-litellm", "coolify-proxy"];
+const KEY_CONTAINERS = ["home-postgres", "coolify-proxy"];
 
 type MetricProps = { label: string; value: string; sub?: string; percent: number };
 
@@ -386,14 +381,14 @@ export function OverviewView({ data, reload }: ViewProps) {
 }
 
 function SwapStack() {
-  const [stack, setStack] = useState<"batch2-sandboxes" | "batch3-hub">("batch2-sandboxes");
+  const [stack, setStack] = useState<"batch3-hub">("batch3-hub");
   const [direction, setDirection] = useState<"to-dev" | "to-minidev">("to-dev");
   const [dryRun, setDryRun] = useState(true);
   const swap = useRun();
   return (
     <Card title="Swap stack" aside={<span className="text-xs text-muted">Needs Dev in Work Mode</span>}>
       <div className="flex flex-wrap items-center gap-3">
-        <Segmented id="swap-stack" label="Stack" value={stack} onChange={setStack} options={[{ value: "batch2-sandboxes", label: "Sandboxes" }, { value: "batch3-hub", label: "Hub" }]} />
+        <Segmented id="swap-stack" label="Stack" value={stack} onChange={setStack} options={[{ value: "batch3-hub", label: "Hub" }]} />
         <Segmented id="swap-dir" label="Direction" value={direction} onChange={setDirection} options={[{ value: "to-dev", label: "To Dev" }, { value: "to-minidev", label: "To MiniDev" }]} />
         <label className="inline-flex items-center gap-2 text-sm text-fg/85 transition-colors duration-150 hover:text-fg">
           <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} className="size-4 accent-[var(--accent)]" />
@@ -788,7 +783,6 @@ export function DeployView({ data, reload }: ViewProps) {
       <Card title="Tunnel routes" className="lg:col-span-2">
         <ul className="grid gap-3 text-sm">
           {[
-            [`n8n.${ZONE}`, "n8n on :5678"],
             [`mcp.${ZONE}`, "Burrow MCP on :3041"],
             [`demo.${ZONE}`, "demo tunnel on :18080"],
             [`*.${ZONE}`, "Coolify Traefik on :80"],

@@ -13,7 +13,7 @@ Zero open router ports. Private admin surfaces and streaming run strictly over *
 - **Native Retina 120 Hz desktop streaming + Web Stream**: Moonlight + Apollo + SudoVDA virtual displays sized to the active Mac display's native pixel resolution (`HEVC RExt 4:4:4`, 150 Mbps, V-Sync + frame pacing; measured ~3.3 ms VideoToolbox hardware decode, 0% frame drops), plus password-protected `moonlight-web-stream` v3.0.2 on Tailscale Serve `:3050` for Tandem/iOS browser streaming.
 - **On-demand Dev workstation**: Boots into Work Mode (`sshd`, Tailscale, Synergy, and WSL2 via `T3Code-WSL-Autostart`). `ApolloService` is `Manual` (starts on demand). Performance Mode stops Apollo and shuts down WSL2 (`wsl --shutdown`) for zero background overhead. Every script probes `:2222` before touching Dev WSL2 so background jobs never wake WSL2 during Performance Mode.
 - **One-command private GitHub deploys (`deploy-repo`)**: Deploys any GitHub App repo to `https://<subdomain>.<domain>` via Coolify + Railpack, streams `.env` files over SSH stdin so secrets never land on disk or argv, and guards against overwriting another repo's subdomain.
-- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, Redis 7 (AOF + LRU), Silo S3 (`pgsty/silo`), Mailpit SMTP sandbox, n8n workflows, SearXNG private metasearch, Browserless v2 Chromium (CDP + REST), on-demand XFCE Webtop, Ollama GPU embeddings, LiteLLM gateway, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
+- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
 - **CI & local guardrails**: GitHub Actions runs shell syntax (`bash -n`), typecheck, ESLint, tests, Next.js build, and `react-doctor` on PRs; `.githooks/pre-commit` enforces local checks with zero dependencies.
 
 ## Architecture Overview
@@ -23,7 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 | Layer | Choice | Key Properties |
 |---|---|---|
 | Private mesh | Tailscale + Tailscale Serve | Trusted `ts.net` HTTPS, WireGuard ACLs, zero router port forwards |
-| Public ingress | Cloudflare Tunnel (`cloudflared`) | 5 routes: `demo`, `n8n`, `mcp`, `x`, and wildcard `*.<domain>` -> Traefik `:80` |
+| Public ingress | Cloudflare Tunnel (`cloudflared`) | 4 routes: `demo`, `mcp`, `x`, and wildcard `*.<domain>` -> Traefik `:80` |
 | PaaS | Coolify v4 + Traefik v3.7 | Private GitHub App deploys with Railpack default and `is_force_https_enabled: false` |
 | Control plane | Next.js 16 PWA + `burrow-mcp` + `x-mcp` | Host-side `execFile` allowlist; no exposed Docker socket proxy |
 | Remote screens | Apollo 0.4.6 + Moonlight 6.2 + Web Stream v3.0.2 | SudoVDA virtual display (`ensure_only_display`), `burrow://` launcher, Serve `:3050` bridge |
@@ -47,7 +47,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 - `mcp-server/`: Zero-dependency Burrow MCP server (Node 24 native TypeScript, deployed to `~/cloud/burrow-mcp`, user unit `burrow-mcp.service`).
 - `x-mcp/`: Zero-dependency X API v2 MCP server with a SQLite spend guard (deployed to `~/cloud/x-mcp`, user unit `x-mcp.service`, tunnel `x.<domain>`).
 - `apps/burrow-macos/` & `apps/burrow-ios/`: Native Swift/AppKit macOS app (`Burrow.app` v1.2) and SwiftUI iPhone/iPad app (v1.1).
-- `compose/`: Docker Compose stacks for `batch2-sandboxes`, `batch3-hub`, `web-stream` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
+- `compose/`: Docker Compose stacks for `batch3-hub`, `web-stream` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
 - `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`auto-login.sh`, `backup-minidev.sh`, `batch2-setup.sh`, `boot-signin.sh`, `coolify-token.sh`, `deploy-control-center.sh`, `deploy-repo.sh`, `dev-apollo.sh`, `dev-metrics.sh`, `dev-mode.sh`, `dev-status.sh`, `docker-weekly-cleanup.sh`, `dust-job.sh`, `health-alert.sh`, `host-metrics.sh`, `minidev-mode.sh`, `private-mode.sh`, `restart-pc.sh`, `shutdown-pc.sh`, `swap-stack.sh`, `wake-dev.sh`).
 - `scripts/mac/`: MacBook CLI helpers (`backup-minidev`, `build-burrow-app`, `build-burrow-ios`, `burrow-stream`, `demo`, `deploy-repo`, `devport`, `dust`, `opencode-plugin-links`, `stream-dev`, `stream-minidev`, `swap-work`, `sync-env`, `sync-pcs`, `update-cap-fork`, `wake-dev`, `wake-minidev`).
 - `scripts/windows/`: Windows PowerShell scripts (`apollo-configure.ps1`, `burrow-display.ps1`, `burrow-private.ps1`, `burrow-rgb-restore.ps1`, `burrow-signin.ps1`, `burrow-tray-cleanup.ps1`, `minidev-lights-off.ps1`, `t3-performance-mode.ps1`, `t3-work-mode.ps1`, `wsl-autostart.ps1`).

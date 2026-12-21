@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Normal Windows restart of Dev or MiniDev over the Windows SSH bridge. Never forced: shutdown.exe implies /f for any
 # /t above 0, so this uses /t 0 and Windows may let an open app block or cancel the restart.
-# MiniDev: stop Docker first so Postgres, Redis and MinIO flush. A failed stop aborts the restart. A recovery start is
+# MiniDev: stop Docker first so Postgres and MinIO flush. A failed stop aborts the restart. A recovery start is
 # scheduled before the stop: it dies with WSL when the restart goes through, and fires after $BURROW_RESTART_RECOVER_S
 # if MiniDev is still up (restart blocked or cancelled, or this script killed mid-way). If SSH fails, Docker starts now.
 set -euo pipefail

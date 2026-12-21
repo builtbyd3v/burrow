@@ -15,10 +15,8 @@ const DUST_POLL_MS = 2_000;
 export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
 const ZONE = process.env.BURROW_DOMAIN || "example.com";
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
-const RESERVED = ["n8n", "demo", "www", "mcp", "x"];
-// Non-critical containers: never Coolify core, Postgres, or anything outside Docker (t3code is a systemd unit).
-export const RESTARTABLE = ["home-n8n", "home-redis", "home-s3", "home-mailpit", "home-ollama", "home-litellm", "browserless", "searxng", "webtop"];
-const LOGGABLE = [...RESTARTABLE, "home-postgres", "coolify", "coolify-proxy"];
+const RESERVED = ["demo", "www", "mcp", "x"];
+const LOGGABLE = ["home-postgres", "coolify", "coolify-proxy"];
 const MAX_LOG_LINES = 200;
 
 export type RunResult = { ok: boolean; exitCode: number; output: string };
@@ -189,15 +187,14 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "containers",
-    description: `MiniDev Docker: list all containers, tail logs (max ${MAX_LOG_LINES} lines), or restart a non-critical one (${RESTARTABLE.join(", ")}).`,
-    inputSchema: enumSchema("action", ["list", "logs", "restart"], {
-      name: { type: "string", description: "Container name (logs, restart)." },
+    description: `MiniDev Docker: list all containers or tail logs (max ${MAX_LOG_LINES} lines).`,
+    inputSchema: enumSchema("action", ["list", "logs"], {
+      name: { type: "string", description: "Container name (logs)." },
       lines: { type: "integer", minimum: 1, maximum: MAX_LOG_LINES, description: "Log lines, default 80." },
     }),
     async run(a, d) {
-      const action = oneOf(a, "action", ["list", "logs", "restart"] as const);
+      const action = oneOf(a, "action", ["list", "logs"] as const);
       if (action === "list") return ok(JSON.stringify(await dockerPs(d), null, 2));
-      if (action === "restart") return d.exec("docker", ["restart", oneOf(a, "name", RESTARTABLE)], 60_000);
       const name = oneOf(a, "name", LOGGABLE);
       const lines = a.lines ?? 80;
       if (!Number.isInteger(lines) || (lines as number) < 1) throw new InputError("lines: positive integer");
