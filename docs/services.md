@@ -1,9 +1,10 @@
 # Burrow Services Catalog
 
 ## TL;DR
-- **Core PaaS**: Coolify v4.7.13 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `n8n.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
-- **Batch 2 (Sandboxes on MiniDev)**: SearXNG (`:8888`), Browserless v2 Chromium (`:3010`), Webtop Ubuntu XFCE (`:3021` HTTPS, stopped by default), plus weekly cleanup and 15-min health alert systemd timers.
-- **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`), Redis 7 (`:6379`), Silo S3 (`:9000/:9001`), Mailpit (`:1025/:8025`), n8n (`https://n8n.<domain>`), Ollama (`:11434`, GPU embeddings), LiteLLM (`:4000`), and manual encrypted `restic` backups to Dev `D:`.
+- **Core PaaS**: Coolify v4.7.13 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
+- **Ops timers (bootstrap `scripts/minidev/batch2-setup.sh`)**: weekly Docker cleanup and 15-min health alert systemd timers.
+- **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`) and manual encrypted `restic` backups to Dev `D:`.
+- **Removed 2026-12-21 (unused)**: LiteLLM, Ollama, n8n (and its `n8n.<domain>` route and database), Webtop (and Serve `:3021`), tiktok-unfav, Browserless, Mailpit, SearXNG, Silo S3, and the standalone Redis. Coolify keeps its own `coolify-redis`.
 - **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`, `/?classic=1` keeps the old dashboard), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), `moonlight-web-stream` v3.0.2 (`:3050` HTTPS), native Swift `/Applications/Burrow.app` 1.2 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp` + `x-mcp`.
 - **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
 
@@ -20,16 +21,7 @@
 | Coolify Dashboard | `http://minidev.tailnet.ts.net:8000` | Tailscale / LAN | - | Coolify v4.7.13 (`host.docker.internal:2222`) |
 | Coolify Proxy (Traefik v3.7) | `*.example.com` -> tunnel -> `:80` (also `:8080`) | Public (Cloudflare) | - | Config in Coolify DB + `/data/coolify/proxy/docker-compose.yml`. No `:443` binding (taken on WSL2 mirrored networking) |
 | Cap (self-hosted screen recorder) | `https://cap.example.com`, `https://cap-s3.example.com` (via Traefik `:80`) | Public (Cloudflare) | - | Live `~/cloud/cap/docker-compose.yml` (`cap-web`, `media-server`, `mysql`, `minio`) |
-| SearXNG | `http://minidev.tailnet.ts.net:8888` (`/search?q=...&format=json`) | Tailscale / LAN | 512m | `compose/batch2-sandboxes/docker-compose.yml` |
-| Browserless v2 | `ws://minidev.tailnet.ts.net:3010` (`/content`, `/screenshot`) | Tailscale / LAN | 2.5g | `compose/batch2-sandboxes/docker-compose.yml` |
-| Webtop (XFCE) | `https://minidev.tailnet.ts.net:3021` (`:3020` -> Serve `:3021`) | Tailscale HTTPS | 2g (0 MB idle) | `compose/batch2-sandboxes/docker-compose.yml` (`restart: "no"`) |
-| Postgres 17 + pgvector | `minidev.tailnet.ts.net:5432` (DBs `postgres`, `n8n`) | Tailscale / LAN | 512m | `compose/batch3-hub/docker-compose.yml` |
-| Redis 7 | `minidev.tailnet.ts.net:6379` (AOF, 200 MB LRU) | Tailscale / LAN | 256m | `compose/batch3-hub/docker-compose.yml` |
-| Silo S3 (`pgsty/silo`) | `:9000` API, `:9001` Console | Tailscale / LAN | 512m | `compose/batch3-hub/docker-compose.yml` |
-| Mailpit | `:1025` SMTP, `:8025` Web/API | Tailscale / LAN | 128m | `compose/batch3-hub/docker-compose.yml` |
-| n8n | `https://n8n.example.com` (`127.0.0.1:5678`) | Public (Cloudflare) | 768m | `compose/batch3-hub/docker-compose.yml` |
-| Ollama (RTX 3060 Ti) | `http://minidev.tailnet.ts.net:11434` (`nomic-embed-text`) | Tailscale / LAN | 2.5g | `OLLAMA_KEEP_ALIVE=5m` |
-| LiteLLM Gateway | `http://minidev.tailnet.ts.net:4000/v1` | Tailscale / LAN | 1.5g | Single worker; routes `embed` (MiniDev Ollama) and optional `local-fast` (Dev GPU) |
+| Postgres 17 + pgvector | `minidev.tailnet.ts.net:5432` (DB `postgres`) | Tailscale / LAN | 512m | `compose/batch3-hub/docker-compose.yml` |
 | Public Demo Tunnel | `https://demo.example.com` (`127.0.0.1:18080`) | Public (Cloudflare) | - | Reverse SSH tunnel filled on demand by Mac `demo <port>` |
 | Apollo (MiniDev & Dev) | `https://<host>:47990` (stream `:47989`) | Tailscale / LAN | - | Apollo 0.4.6 + SudoVDA (`headless_mode = enabled`, `dd_configuration_option = ensure_only_display`). Dev `ApolloService` is `Manual` |
 | Moonlight Web Stream v3.0.2 | `https://minidev.tailnet.ts.net:3050` (`127.0.0.1:3051` -> Serve `:3050`), WebRTC UDP `40000-40100` | Tailscale HTTPS, password login (admin user = Apollo username, password in `~/cloud/secrets/web-pass`). The Serve identity header is off: Serve adds it to cross-site requests and the stream WebSocket checks no Origin | 512m | `compose/web-stream/docker-compose.yml` (live `~/cloud/web-stream/`, volume `web-stream-server` holds pairing certs). Both PCs are paired. Re-pair: `POST /api/pair` on the bridge, then `dev-apollo.sh pin <host> <PIN>`, then give the `Burrow web` client full permissions (Apollo `POST /api/clients/update`, `perm` like the Mac client); new clients only get view + list, and launch fails with `403 Permission denied` |
@@ -128,14 +120,14 @@
 - **Write-only `.env` handling**: `--env-file` (or the Deploy tab `.env` textarea) parses `KEY=value` lines (`#` comments, `export `, quotes supported) and applies them via `PATCH /api/v1/applications/{uuid}/envs/bulk` before triggering `POST /api/v1/deploy`. Values travel on stdin or JSON body, never in argv, URLs, or error messages.
 - **Fail-closed build log masking**: the Deploy tab Logs drawer shows the last 80 visible build lines when the latest deployment failed or no container logs exist; otherwise container logs plus latest build status. Hidden Coolify debug entries are dropped, `--env 'K=V'` values are masked, and every env `value` and `real_value` of 6+ chars is replaced with `***`. If env values cannot be fetched or any value is hidden/empty, logs stay hidden rather than risk exposure.
 - **Full CRUD in Deploy tab**: Edit drawer loads `GET /api/coolify/{uuid}` (settings and env key names only, never values), patches only changed fields (`PATCH /api/v1/applications/{uuid}`), deletes individual env keys and preview twins (`DELETE /api/coolify/{uuid}/envs/{envUuid}`), and deletes apps with inline confirmation (`DELETE /api/v1/applications/{uuid}?delete_configurations=true&delete_volumes=true&docker_cleanup=true`).
-- **Reserved subdomains**: `n8n`, `demo`, `www`, `mcp`, `x` (routed above the wildcard in `cloudflared`).
+- **Reserved subdomains**: `demo`, `www`, `mcp`, `x` (routed above the wildcard in `cloudflared`).
 - **HTTPS loop prevention**: Apps are created with `is_force_https_enabled: false` because Cloudflare terminates public HTTPS and forwards HTTP to Traefik `:80`.
 
 ## Burrow MCP (`burrow-mcp`)
 
 - **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
 - **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`. `GET /dust/<uuid>/model.glb` is the only route besides `/health` without a token: the random job id is the key, and requests that carry `Cf-Connecting-Ip` (the public Cloudflare hostname) get 404, so it works on the tailnet only.
-- **Allowlisted tools (12)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped, `restart` limited to non-critical containers), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`), `make_3d_model` and `get_3d_model` (Dust, see Dust 3D).
+- **Allowlisted tools (12)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`), `make_3d_model` and `get_3d_model` (Dust, see Dust 3D).
 - **Client config**:
   ```json
   {
@@ -193,7 +185,6 @@
 ## Tailscale Serve Ports (MiniDev)
 
 - `:443` -> `http://127.0.0.1:3030` (Control Center PWA)
-- `:3021` -> `http://127.0.0.1:3020` (Webtop HTTPS, required by Selkies)
 - `:3040` -> `http://127.0.0.1:3041` (Burrow MCP)
 - `:3050` -> `http://127.0.0.1:3051` (Moonlight Web Stream, password login)
 - `:3100` -> `http://127.0.0.1:3098` (configured in Serve; backend runs on demand)

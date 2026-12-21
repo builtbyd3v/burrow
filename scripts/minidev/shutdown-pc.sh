@@ -18,7 +18,7 @@ if [ $DRY = 1 ]; then
 fi
 docker_was_up=0
 if [ "$PC" = minidev ]; then
-  # Stop Docker before powering off so Postgres, Redis and MinIO flush cleanly; Control Center stays up on systemd.
+  # Stop Docker before powering off so Postgres and MinIO flush cleanly; Control Center stays up on systemd.
   systemctl is-active --quiet docker.service && docker_was_up=1
   sudo -n systemctl stop docker.socket docker.service 2>/dev/null || true
 fi

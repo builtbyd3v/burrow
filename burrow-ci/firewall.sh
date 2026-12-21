@@ -2,7 +2,7 @@
 # Network jail for burrow-ci job containers (run as root by burrow-ci-firewall.service, idempotent).
 # Job containers live on the Docker bridge "burrow-ci0". They may reach the public internet only:
 #   FORWARD (DOCKER-USER): no private, CGNAT/Tailscale, link-local/metadata, loopback, multicast or reserved ranges.
-#   INPUT: nothing on this host (Postgres, Redis, MinIO, Coolify, Control Center, MCP servers, SSH, ...).
+#   INPUT: nothing on this host (Postgres, MinIO, Coolify, Control Center, MCP servers, SSH, ...).
 # IPv6 is off on the network, so there is no v6 path to guard.
 set -euo pipefail
 IF=${BURROW_CI_BRIDGE:-burrow-ci0}

@@ -1,79 +1,14 @@
 #!/usr/bin/env bash
-# Batch 2 setup for MiniDev. Idempotent: preserves .env and SearXNG secret_key.
+# Bootstrap for MiniDev: .env alert keys, cleanup and health scripts, systemd timers. Idempotent.
 set -euo pipefail
 C="${BURROW_CLOUD_DIR:-$HOME/cloud}"
 RUN_USER="${USER:-$(id -un)}"
-mkdir -p "$C/batch2-sandboxes/searxng" "$C/scripts" "$C/logs"
+mkdir -p "$C/scripts" "$C/logs"
 
 # .env (secrets stay here, 600)
 touch "$C/.env"; chmod 600 "$C/.env"
 grep -q '^NTFY_TOPIC=' "$C/.env" || echo "NTFY_TOPIC=\"minidev-$(openssl rand -hex 12)\"" >> "$C/.env"
 grep -q '^HEALTHCHECKS_PING_URL=' "$C/.env" || echo 'HEALTHCHECKS_PING_URL=""' >> "$C/.env"
-
-# SearXNG settings, keep existing secret_key
-S="$C/batch2-sandboxes/searxng/settings.yml"
-KEY=$( [ -f "$S" ] && sed -n 's/^ *secret_key: *"\([0-9a-f]\{64\}\)".*/\1/p' "$S" || true )
-[ -n "$KEY" ] || KEY=$(openssl rand -hex 32)
-# SearXNG chowns ./searxng to uid 977 on start, so write via sudo and only on change
-NEW=$(cat <<EOF
-use_default_settings: true
-server:
-  secret_key: "$KEY"
-  limiter: false
-  image_proxy: false
-search:
-  formats:
-    - html
-    - json
-EOF
-)
-if [ "$(cat "$S" 2>/dev/null)" != "$NEW" ]; then printf '%s\n' "$NEW" | sudo tee "$S" >/dev/null; sudo chmod 644 "$S"; fi
-
-cat > "$C/batch2-sandboxes/docker-compose.yml" <<'EOF'
-# Batch 2 sandboxes. Tailscale/LAN only: never route these through cloudflared.
-x-logging: &logging
-  driver: json-file
-  options: { max-size: "10m", max-file: "3" }
-
-services:
-  searxng:
-    image: searxng/searxng:latest
-    container_name: searxng
-    restart: unless-stopped
-    ports: ["8888:8080"]
-    volumes: ["./searxng:/etc/searxng:rw"]
-    environment: ["SEARXNG_BASE_URL=http://${BURROW_MINIDEV_HOST:-minidev.tailnet.ts.net}:8888/"]
-    mem_limit: 512m
-    cpus: 1.0
-    logging: *logging
-
-  browserless:
-    image: ghcr.io/browserless/chromium:latest
-    container_name: browserless
-    restart: unless-stopped
-    ports: ["3010:3000"]
-    shm_size: "2g"
-    environment: ["CONCURRENT=3", "QUEUED=5", "TIMEOUT=60000"]
-    mem_limit: 2560m
-    cpus: 2.0
-    logging: *logging
-
-  webtop:
-    image: lscr.io/linuxserver/webtop:ubuntu-xfce
-    container_name: webtop
-    restart: "no"
-    profiles: ["on-demand"]
-    ports: ["3020:3000"]
-    shm_size: "1g"
-    environment: ["PUID=1000", "PGID=1000", "TZ=America/New_York"]
-    volumes: ["webtop_config:/config"]
-    mem_limit: 2048m
-    cpus: 2.0
-    logging: *logging
-
-volumes:
-  webtop_config:
-EOF
 
 cat > "$C/scripts/docker-weekly-cleanup.sh" <<'EOF'
 #!/usr/bin/env bash
