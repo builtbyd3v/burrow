@@ -1,0 +1,13 @@
+# System unit (root): installed by burrow-ci/deploy.sh to /etc/systemd/system/. Reapplies on every Docker (re)start.
+[Unit]
+Description=burrow-ci job network firewall (public internet only)
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/burrow-ci-firewall apply
+
+[Install]
+WantedBy=docker.service

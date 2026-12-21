@@ -76,6 +76,15 @@ jobs:
         working-directory: x-mcp
         run: npm test
 
+      # burrow-ci borrows tsc the same way.
+      - name: burrow-ci typecheck
+        working-directory: burrow-ci
+        run: npm run typecheck
+
+      - name: burrow-ci test
+        working-directory: burrow-ci
+        run: npm test
+
       - name: react-doctor (new issues only)
         if: github.event_name == 'pull_request'
         working-directory: control-center

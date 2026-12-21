@@ -1,0 +1,13 @@
+{
+  "name": "burrow-ci",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted GitHub Actions for every repo: GitHub App webhook, one ephemeral JIT runner container per job (zero dependencies).",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "../control-center/node_modules/.bin/tsc -p .",
+    "test": "node --test test/*.test.ts"
+  }
+}

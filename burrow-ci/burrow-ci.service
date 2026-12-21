@@ -1,0 +1,16 @@
+# systemd user unit. Installed by deploy.sh to ~/.config/systemd/user/ (Linger=yes keeps it up without a login).
+[Unit]
+Description=burrow-ci dispatcher (127.0.0.1:3044, Cloudflare Tunnel hooks.<domain>): one ephemeral runner container per job
+After=network-online.target docker.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/cloud/burrow-ci
+ExecStart=/usr/bin/node src/main.ts
+Restart=always
+RestartSec=5
+MemoryMax=256M
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -14,6 +14,7 @@ fail=0
 cc=0
 mcp=0
 xmcp=0
+bci=0
 
 for f in "${staged[@]}"; do
   base=${f##*/}
@@ -28,6 +29,7 @@ for f in "${staged[@]}"; do
     control-center/*) cc=1 ;;
     mcp-server/*) mcp=1 ;;
     x-mcp/*) xmcp=1 ;;
+    burrow-ci/*) bci=1 ;;
   esac
   if [ -f "$f" ] && head -n1 "$f" | grep -qE '^#!.*\b(ba)?sh\b'; then
     bash -n "$f" || { echo "pre-commit: bash -n failed: $f" >&2; fail=1; }
@@ -42,7 +44,7 @@ run() {
   return 1
 }
 
-if [ $cc -eq 1 ] || [ $mcp -eq 1 ] || [ $xmcp -eq 1 ]; then
+if [ $cc -eq 1 ] || [ $mcp -eq 1 ] || [ $xmcp -eq 1 ] || [ $bci -eq 1 ]; then
   if [ ! -d control-center/node_modules ]; then
     echo "pre-commit: run 'npm ci' in control-center/ first" >&2
     exit 1
@@ -56,5 +58,8 @@ if [ $mcp -eq 1 ]; then
 fi
 if [ $xmcp -eq 1 ]; then
   (cd x-mcp && run npm run typecheck && run npm test) || fail=1
+fi
+if [ $bci -eq 1 ]; then
+  (cd burrow-ci && run npm run typecheck && run npm test) || fail=1
 fi
 exit $fail

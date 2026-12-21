@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { VERSIONS, createMcpServer } from "../src/mcp.ts";
-import { BACKUP_LOG, CLOUD, DUST_DIR, OWNER, SCRIPTS, type Deps } from "../src/tools.ts";
+import { BACKUP_LOG, CI, CLOUD, DUST_DIR, OWNER, SCRIPTS, type Deps } from "../src/tools.ts";
 
 const TOKEN = "a".repeat(64);
 type Call = { file: string; args: string[] };
@@ -110,7 +110,7 @@ test("ping, unknown method, unknown tool", async () => {
 test("tools/list exposes exactly the allowlisted tools, no general LLM inference tools", async () => {
   const names = (await rpc<{ tools: { name: string }[] }>("tools/list")).result.tools.map((t) => t.name);
   const base = ["burrow_status", "wake_dev", "dev_mode", "minidev_mode", "dev_apollo", "end_stream", "deploy_repo", "containers", "backup"];
-  assert.deepEqual(names, [...base, "make_3d_model", "get_3d_model"]);
+  assert.deepEqual(names, [...base, "make_3d_model", "ci", "get_3d_model"]);
   assert.ok(!JSON.stringify((await rpc("tools/list")).result).toLowerCase().includes("inference"));
 });
 
@@ -169,6 +169,12 @@ test("input validation rejects bad enums and injection attempts without running 
     ["make_3d_model", { prompt: "x".repeat(2001) }],
     ["make_3d_model", { prompt: "a mug\u0000" }],
     ["make_3d_model", { prompt: "a mug", target: "dev-win" }],
+    ["ci", { action: "rerun" }],
+    ["ci", { action: "logs", id: "../../.env" }],
+    ["ci", { action: "enable", repo: "someone-else/app" }],
+    ["ci", { action: "enable", repo: "app;rm -rf /" }],
+    ["ci", { action: "enable", repo: "app", confirm: "yes" }],
+    ["deploy_repo", { action: "deploy", repo: "app", subdomain: "hooks" }],
     ["get_3d_model", { id: "../../.env" }],
     ["get_3d_model", { id: "123" }],
   ];
@@ -188,6 +194,10 @@ test("valid calls run the right script with exact args", async () => {
   await tool("end_stream", { host: "minidev" });
   await tool("deploy_repo", { action: "list" });
   await tool("deploy_repo", { action: "deploy", repo: `${OWNER}/my-app`, subdomain: "my-app", branch: "dev", port: 8080 });
+  await tool("ci", { action: "status" });
+  await tool("ci", { action: "logs", id: "burrow-0123456789" });
+  await tool("ci", { action: "enable", repo: "my-app" });
+  await tool("ci", { action: "enable", repo: `${OWNER}/my-app`, confirm: true });
   assert.deepEqual(calls, [
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["status"] },
     { file: `${SCRIPTS}/dev-mode.sh`, args: ["work"] },
@@ -196,6 +206,10 @@ test("valid calls run the right script with exact args", async () => {
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["end", "minidev"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: ["--list"] },
     { file: `${SCRIPTS}/deploy-repo.sh`, args: [`${OWNER}/my-app`, "my-app", "--branch", "dev", "--port", "8080"] },
+    { file: CI, args: ["status"] },
+    { file: CI, args: ["logs", "burrow-0123456789"] },
+    { file: CI, args: ["enable", `${OWNER}/my-app`] },
+    { file: CI, args: ["enable", `${OWNER}/my-app`, "--yes"] },
   ]);
 });
 

@@ -1,0 +1,8 @@
+# Weekly runner image rebuild (fresh runner, Node and OS patches). Saturday, so Sunday's image prune never sees a 7-day-old image.
+[Unit]
+Description=burrow-ci runner image rebuild
+
+[Service]
+Type=oneshot
+ExecStart=%h/cloud/burrow-ci/bin/burrow-ci build
+Nice=10
