@@ -120,7 +120,7 @@
 - **Write-only `.env` handling**: `--env-file` (or the Deploy tab `.env` textarea) parses `KEY=value` lines (`#` comments, `export `, quotes supported) and applies them via `PATCH /api/v1/applications/{uuid}/envs/bulk` before triggering `POST /api/v1/deploy`. Values travel on stdin or JSON body, never in argv, URLs, or error messages.
 - **Fail-closed build log masking**: the Deploy tab Logs drawer shows the last 80 visible build lines when the latest deployment failed or no container logs exist; otherwise container logs plus latest build status. Hidden Coolify debug entries are dropped, `--env 'K=V'` values are masked, and every env `value` and `real_value` of 6+ chars is replaced with `***`. If env values cannot be fetched or any value is hidden/empty, logs stay hidden rather than risk exposure.
 - **Full CRUD in Deploy tab**: Edit drawer loads `GET /api/coolify/{uuid}` (settings and env key names only, never values), patches only changed fields (`PATCH /api/v1/applications/{uuid}`), deletes individual env keys and preview twins (`DELETE /api/coolify/{uuid}/envs/{envUuid}`), and deletes apps with inline confirmation (`DELETE /api/v1/applications/{uuid}?delete_configurations=true&delete_volumes=true&docker_cleanup=true`).
-- **Reserved subdomains**: `demo`, `www`, `mcp`, `x` (routed above the wildcard in `cloudflared`).
+- **Reserved subdomains**: `demo`, `www`, `mcp`, `x`, `hooks` (routed above the wildcard in `cloudflared`).
 - **HTTPS loop prevention**: Apps are created with `is_force_https_enabled: false` because Cloudflare terminates public HTTPS and forwards HTTP to Traefik `:80`.
 
 ## Burrow MCP (`burrow-mcp`)
@@ -180,7 +180,7 @@
 - `burrow-ci.service` (user unit): CI dispatcher on `127.0.0.1:3044` (`MemoryMax=256M`, `UMask=0077`); `burrow-ci-build.timer` (user) rebuilds the runner image Saturdays 03:30; `burrow-ci-firewall.service` (system, `PartOf=docker.service`) jails the job network.
 - `openbot.service` (system, 3G cap; see table above) plus non-Burrow user units `capy-dock.service` and `t3code.service` (`:3773`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
-- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (skipped while MiniDev is in Performance Mode), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
+- `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (in Performance Mode only the tunnel check is skipped; the disk check still runs), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
 ## Tailscale Serve Ports (MiniDev)
 
@@ -194,4 +194,4 @@
 
 - **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Performance Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
 - **Disk hygiene (`ext4.vhdx` compaction)**: Deleting files inside WSL2 does not shrink `ext4.vhdx` on Windows `C:`. After pruning large caches (for example, Rust `target/` dirs across `~/.capy` and `~/.t3` worktrees), run `sudo fstrim -v /`, stop Docker cleanly, run `wsl --shutdown`, and compact `ext4.vhdx` with Windows `diskpart` (`attach vdisk readonly` -> `compact vdisk` -> `detach vdisk`). Stale WSL2 `swap.vhdx` folders and `wsl-crashes` dumps also accumulate in `C:\Users\<user>\AppData\Local\Temp\`.
-- **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every 30 minutes and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
+- **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every hour and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
