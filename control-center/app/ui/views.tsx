@@ -185,7 +185,7 @@ function ContainerRow({ c, reload, actions }: ContainerRowProps) {
   );
 }
 
-type PowerFooterProps = { host: "minidev" | "dev"; screen?: ScreenState | null; plugConfigured?: boolean; reload: () => void };
+type PowerFooterProps = { host: "minidev" | "dev"; screen?: ScreenState | null; lights?: boolean; plugConfigured?: boolean; reload: () => void };
 
 function shutdownConfirmText(host: PowerFooterProps["host"], plugConfigured: boolean): string {
   if (host === "dev") return "Shut down Dev in 5 s? Open apps close without saving. Wake it again with Wake Dev.";
@@ -195,7 +195,7 @@ function shutdownConfirmText(host: PowerFooterProps["host"], plugConfigured: boo
 }
 
 // Clean shutdown, plus a smart-plug hard reboot for when MiniDev is frozen.
-function PowerFooter({ host, screen, plugConfigured = false, reload }: PowerFooterProps) {
+function PowerFooter({ host, screen, lights, plugConfigured = false, reload }: PowerFooterProps) {
   const [confirm, setConfirm] = useState<"cycle" | "shutdown" | null>(null);
   const [sent, setSent] = useState(false);
   const [lastScreenAction, setLastScreenAction] = useState<"lock" | "unlock" | null>(null);
@@ -203,13 +203,19 @@ function PowerFooter({ host, screen, plugConfigured = false, reload }: PowerFoot
   const plug = useRun();
   const shutdown = useRun();
   const screenAct = useRun();
+  const lightsAct = useRun();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const busy = plug.busy || shutdown.busy || screenAct.busy;
+  const busy = plug.busy || shutdown.busy || screenAct.busy || lightsAct.busy;
   const effectiveScreen = screenOverride && screenOverride.from === screen ? screenOverride.to : screen;
   const isUnlocked = effectiveScreen === "unlocked";
   const isStarting = effectiveScreen === "starting";
+
+  async function toggleLights() {
+    await lightsAct.go("/api/dev/lights", { action: lights ? "off" : "on" });
+    reload();
+  }
 
   async function toggleScreen() {
     const action = isUnlocked ? "lock" : "unlock";
@@ -246,6 +252,11 @@ function PowerFooter({ host, screen, plugConfigured = false, reload }: PowerFoot
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Power</span>
         <div className="flex items-center gap-2">
+          {host === "dev" && (
+            <Button tone="ghost" className="h-8 px-3 text-xs" disabled={busy || sent} onClick={toggleLights}>
+              {lightsAct.busy ? "Switching…" : lights ? "Lights off" : "Lights on"}
+            </Button>
+          )}
           <Button tone={effectiveScreen === "locked" ? "primary" : "ghost"} className="h-8 px-3 text-xs" disabled={busy || sent || isStarting} onClick={toggleScreen}>
             {screenAct.busy ? (lastScreenAction === "lock" ? "Locking…" : "Logging in…") : isStarting ? "Starting…" : isUnlocked ? "Lock device" : "Log in"}
           </Button>
@@ -330,7 +341,7 @@ export function OverviewView({ data, reload }: ViewProps) {
         ) : null}
         {dev && dev !== "offline" ? (
           <div className="mt-auto">
-            <PowerFooter host="dev" screen={dh?.screen} reload={reload} />
+            <PowerFooter host="dev" screen={dh?.screen} lights={data?.devLights ?? false} reload={reload} />
           </div>
         ) : null}
       </Card>

@@ -45,7 +45,7 @@ const per=(v,k)=>Number.isFinite(v)?v/k:null
 const fmtRate=bps=>!Number.isFinite(bps)||bps<512?'0 KB/s':bps<1024?round(bps)+' B/s':bps<1048576?(bps/1024).toFixed(bps<10240?1:0)+' KB/s':(bps/1048576).toFixed(1)+' MB/s'
 const KEY_BOXES=['home-postgres','coolify-proxy']
 // Unknown is its own state: no data yet, or a probe failed. It never reads as on or off.
-function blank(i){return {known:false,up:false,mode:null,locked:null,starting:false,live:false,apollo:false,private:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
+function blank(i){return {known:false,up:false,mode:null,locked:null,starting:false,live:false,apollo:false,private:false,lights:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
 // The only seam between /api/overview and the views: everything renders from s.hosts.
 function derive(d,i){
  const h=blank(i)
@@ -57,6 +57,7 @@ function derive(d,i){
   const st=d.dev?.state
   h.known=['offline','work','performance'].includes(st);h.up=h.known&&st!=='offline'
   h.live=d.devApollo==='streaming';h.apollo=h.live||d.devApollo==='running'
+  h.lights=d.devLights===true
  }else{
   // MiniDev serves this page, so any answer means it is on.
   h.known=h.up=true
@@ -1779,6 +1780,7 @@ function systemSettings(s){
  const plug=!i&&!platform&&plugShown(s)?`<div class="settingLine plugLine"><small class="risk">Emergency only. Cuts MiniDev power via the smart plug. Unsaved work is lost.</small></div><div class="pcKeys plugKeys">${powerKey('cycle',0,'Power cut')}</div>`:''
  const powerArea=`<div class="powerZone"><div class="settingLine"><h3>Power</h3><small>${Date.now()-(s.unconfirmed[i]?.at??-1e9)<15*60e3?`Could not confirm the ${s.unconfirmed[i].op==='power'?'shutdown':'restart'}`:waiting||!h.up?'':'Hold 1.2 s · save your work first'}</small></div><div class="pcKeys">${power}${h.up?powerKey('power',i,'Shut down'):''}</div>${plug}</div>`
  const auto=settingSwitch('auto/'+i,'Auto-login on next boot',h.auto,!h.autoKnown,press(h.auto))
+ const lights=i?settingSwitch('lights/1','Hardware lights',h.lights,!h.up):''
  const issues=!i?healthIssues(s):[]
  const healthHtml=issues.length?`<div class="healthList" role="status">${issues.map(x=>`<span>${html(x.text)}</span>`).join('')}</div>`:''
  if(!h.up)return `<div class="sleepState"><h3>${offText(s,i)}</h3><p>${!h.autoKnown?'':h.auto?'Auto-login is set for the next boot.':'The next boot will stop at the lock screen.'}</p></div>${healthHtml}${h.known?`<div class="pcAccess">${auto}</div>`:''}${powerArea}`
@@ -1786,7 +1788,7 @@ function systemSettings(s){
  const netLine=h.net?`<div class="settingLine netLine"><span>Network</span><small class="netReadout">${rate?`↓ ${fmtRate(rate.rx)} · ↑ ${fmtRate(rate.tx)}`:'Measuring…'}</small></div>`:''
  return `<div class="pcMode"><div class="settingLine"><h3>Mode</h3></div>${rocker(s,i)}<p class="effect" aria-live="polite" data-effect="${services}">${h.mode?services+' paused':''}</p></div>
  ${healthHtml}<div class="pcAccess"><div class="settingLine screenLine" data-screen-control aria-live="polite">${screenControl(s,i,false)}</div>
- ${auto}${netLine}</div>
+ ${auto}${lights}${netLine}</div>
  ${powerArea}`
 }
 function streamSettings(s){
@@ -1954,7 +1956,7 @@ function unbusy(s,k){
  if(k<2&&s.power[k])return
  for(const x of many('[data-busy="'+k+'"]',root)){x.disabled=false;delete x.dataset.busy}
 }
-const WRITES=['auto','reboot','power','cycle','lock','wake','mode','play','end','endview','private','apollo']
+const WRITES=['auto','lights','reboot','power','cycle','lock','wake','mode','play','end','endview','private','apollo']
 const native=()=>window.burrowDevice==='phone'||window.burrowDevice==='tablet'
 const plugShown=s=>!native()&&s.data?.minidevPlugConfigured===true
 const apolloURL=i=>`https://${BURROW[hostKey[i]]}:47990`
@@ -2023,7 +2025,10 @@ function act(s,code,button){
  case 'mode':
   if(!h?.up||h.mode===j||s.power[i])return
   if(!confirmed)return armControl(button,j?'Confirm?':'Resume?',j?(i?'Pause WSL and Apollo':'Pause Docker, Coolify and Apollo'):'Resume Work mode')
-  s.sel=i;return call(s,button,i?'/api/dev/mode':'/api/minidev/mode',{action:j?'performance':'work'},'Switching…',{mode:j})
+  s.sel=i;return call(s,button,i?'/api/dev/mode':'/api/minidev/mode',{action:j?'performance':'work'},'Switching…',i?{mode:j,lights:!!j}:{mode:j})
+ case 'lights':
+  if(i!==1||!h?.up)return
+  s.sel=1;return call(s,button,'/api/dev/lights',{action:h.lights?'off':'on'},h.lights?'Turning off…':'Turning on…',{lights:!h.lights})
  case 'metric':case 'shut':
   if(!h.up)return
   s.sel=i
@@ -2216,7 +2221,7 @@ root.addEventListener('click',e=>{
    let x=bounds.left+bounds.width/2-r.left-r.width/2,y=bounds.top+bounds.height/2-r.top-r.height/2
    animate(target,[{opacity:.24,transform:`translate(${x}px,${y}px) perspective(1100px) rotateY(-32deg) scale(.48)`,clipPath:'inset(6% 12% round 30px)'},{opacity:1,transform:'none',clipPath:'inset(0 round 0)'}],570)
   }
- }else if(op==='auto')animate(one('[data-do="'+code+'"] .lever'),[{transform:'scale(.84)'},{transform:'none'}],290)
+ }else if(op==='auto'||op==='lights')animate(one('[data-do="'+code+'"] .lever'),[{transform:'scale(.84)'},{transform:'none'}],290)
  else if(op==='metric'||op==='shut')animate(one('[data-unit="'+i+'"] .plot')||one('[data-unit="'+i+'"] .readings'),[{opacity:.56,transform:'scale(.94)'},{opacity:1,transform:'none'}],360)
  else if(op==='mode'&&!button.isConnected)animate(one('[data-do="'+code+'"]'),[{transform:'translateX('+(s.hosts[i].mode?'-45%':'45%')+')'},{transform:'none'}],320)
  else if(['tab','options','back','prefs'].includes(op))animate(a.sc.firstElementChild,[{opacity:.42,transform:'translateY(7px)'},{opacity:1,transform:'none'}],260)

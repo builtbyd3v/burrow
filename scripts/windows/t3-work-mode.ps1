@@ -8,5 +8,6 @@ if (-not (Get-ScheduledTask -TaskName "Burrow-OpenBot" -ErrorAction SilentlyCont
 }
 Start-ScheduledTask -TaskName "Burrow-OpenBot"
 & "$PSScriptRoot\burrow-display.ps1" portrait   # vertical screen becomes primary
+& "$PSScriptRoot\burrow-lights.ps1" off         # all hardware RGB + Kraken LCD off for overnight work
 Write-Host "Done! T3 Code will be reachable in ~15 seconds." -ForegroundColor Green
 Start-Sleep -Seconds 2

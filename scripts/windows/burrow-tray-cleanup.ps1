@@ -49,6 +49,9 @@ switch ($Action) {
       if ($Action -eq 'dry-run') { "would close $name (pid $($mine.Id -join ','))"; continue }
       $mine | Stop-Process -Force -ErrorAction SilentlyContinue
       Write-Log "closed $name (pid $($mine.Id -join ','))"
+      if ($name -eq 'NZXT CAM' -and (Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue) -and (Test-Path 'C:\Users\Dev\burrow-lights.ps1')) {
+        & 'C:\Users\Dev\burrow-lights.ps1' off | Out-Null
+      }
     }
   }
 }

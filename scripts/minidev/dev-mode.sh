@@ -18,3 +18,6 @@ if [ $DRY = 1 ]; then
   echo "[dry-run] would run: ssh dev-win $CMD"; exit 0
 fi
 ssh -o BatchMode=yes dev-win "$CMD"
+STATE="${BURROW_CLOUD_DIR:-$HOME/cloud}/state"
+mkdir -p "$STATE"
+[ "$MODE" = performance ] && echo on > "$STATE/lights-dev" || echo off > "$STATE/lights-dev"

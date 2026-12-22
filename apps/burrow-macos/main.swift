@@ -167,8 +167,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         notify("Waking Dev...")
         spawn("\(home)/.local/bin/wake-dev", []) { notify($0 == 0 ? "Dev is up." : "Dev did not wake. See ~/Library/Logs/Burrow.log") }
     }
-    @objc func workMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "work", warning: "Work Mode ends any running game on Dev and starts WSL2.") }
-    @objc func performanceMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "performance", warning: "Performance Mode stops WSL2, Docker and Apollo on Dev.") }
+    @objc func workMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "work", warning: "Work Mode ends any running game on Dev, starts WSL2, and turns hardware lighting off.") }
+    @objc func performanceMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "performance", warning: "Performance Mode stops WSL2, Docker and Apollo on Dev, and restores hardware lighting.") }
+    @objc func devLightsOn() { setDevLights("on") }
+    @objc func devLightsOff() { setDevLights("off") }
+    func setDevLights(_ state: String) {
+        notify("Turning Dev lights \(state)...")
+        spawn("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "minidev-docker", "~/cloud/scripts/dev-lights.sh", state]) {
+            notify($0 == 0 ? "Dev lights \(state)." : "Dev lights failed. See ~/Library/Logs/Burrow.log")
+        }
+    }
     @objc func minidevWorkMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "work", warning: "Work Mode restarts Docker, Coolify, cloudflared, t3code and Apollo on MiniDev.") }
     @objc func minidevPerformanceMode() { switchMode(host: "MiniDev", script: "~/cloud/scripts/minidev-mode.sh", mode: "performance", warning: "Performance Mode stops Docker, Coolify, cloudflared, t3code and Apollo on MiniDev to free RAM for OBS. Control Center and SSH stay up.") }
 
@@ -427,6 +435,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add("Wake Dev", #selector(wakeDev))
         add("Dev Work Mode", #selector(workMode))
         add("Dev Performance Mode", #selector(performanceMode))
+        add("Dev Lights On", #selector(devLightsOn))
+        add("Dev Lights Off", #selector(devLightsOff))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quit Burrow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = m

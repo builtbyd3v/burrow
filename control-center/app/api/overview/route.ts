@@ -30,9 +30,11 @@ async function containers(): Promise<Container[]> {
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || a.name.localeCompare(b.name));
 }
 
-// Cached by private-mode.sh on each switch, so the 15 s poll never opens SSH for it.
+// Cached by private-mode.sh and dev-lights.sh/dev-mode.sh on each switch, so the 15 s poll never opens SSH.
 const privateOn = (host: string) =>
   readFile(`${CLOUD}/state/private-${host}`, "utf8").then((t) => t.trim() === "on", () => false);
+const devLightsOn = (fallback: boolean) =>
+  readFile(`${CLOUD}/state/lights-dev`, "utf8").then((t) => t.trim() === "on", () => fallback);
 
 async function backupLog(): Promise<string[]> {
   try {
@@ -102,6 +104,7 @@ export const GET = withAuth(async () => {
     minidevApollo: oneOf(minidevApollo.output, ["streaming", "running"] as const) ? minidevApollo.output : "stopped",
     minidevPlugConfigured: Boolean(process.env.VOICEMONKEY_TOKEN?.trim() && process.env.VOICEMONKEY_DEVICE?.trim()),
     privateMode: { dev: await privateOn("dev"), minidev: await privateOn("minidev") },
+    devLights: await devLightsOn(devStatus?.state === "performance"),
     autoLogin: { minidev: isArmed("minidev"), dev: isArmed("dev") },
     containers: ctrs,
     backupLog: backup,
