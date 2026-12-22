@@ -1,0 +1,10 @@
+# systemd user unit (needs Linger=yes). Install steps: docs/services.md, Backups.
+[Unit]
+Description=MiniDev restic backup to Dev D: (skips when Dev :2222 is closed)
+
+[Service]
+Type=oneshot
+ExecStart=%h/cloud/scripts/backup-minidev.sh --auto
+# 2 = skipped: Dev closed, Performance Mode, or a backup already running.
+SuccessExitStatus=2
+TimeoutStartSec=6h
