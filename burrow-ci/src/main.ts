@@ -1,6 +1,6 @@
 // burrow-ci dispatcher: GitHub App webhook in, one ephemeral JIT runner container per "burrow" job out.
 // Listens on 127.0.0.1 only; cloudflared forwards the public hook hostname here. Every webhook is HMAC checked.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CLOUD, CREDS_FILE, HISTORY_FILE, LOG_DIR, SETUP_TOKEN_FILE, STATE_DIR, STATE_FILE, config, loadCreds } from "./config.ts";
@@ -21,6 +21,7 @@ type Job = { id: number; repo: string; repoId: number; inst: number; isPrivate: 
 type Runner = {
   name: string; repo: string; repoId: number; inst: number; runnerId?: number; state: "waiting" | "busy";
   startedAt: number; jobId?: number; jobName?: string; jobUrl?: string; conclusion?: string; stopReason?: string;
+  checkedAt?: number;
 };
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -54,6 +55,13 @@ function saveState() {
     };
     writeFileSync(STATE_FILE, JSON.stringify(s, null, 2), { mode: 0o600 });
   }, 500);
+}
+
+// The runners saved before a restart, with their ids and states. sync() drops those whose container is gone.
+function loadState() {
+  try {
+    for (const r of (JSON.parse(readFileSync(STATE_FILE, "utf8")) as { runners: Runner[] }).runners) runners.set(r.name, r);
+  } catch {}
 }
 
 function history(r: Runner) {
@@ -200,6 +208,29 @@ async function retire(r: Runner, reason: string) {
   if (app && r.runnerId) await app.deleteRunner(r.inst, r.repo, r.runnerId).catch(() => {});
 }
 
+// The in_progress webhook can be lost, so GitHub decides whether an idle-looking runner is really idle. Only a clear
+// "not busy" stops it; anything else keeps it, up to the 6 h cap. Deregistering comes before stopping: GitHub refuses
+// it for a runner that picked up a job in the meantime.
+async function idleStop(r: Runner) {
+  if (!app || !r.runnerId || Date.now() - (r.checkedAt ?? 0) < MIN) return;
+  r.checkedAt = Date.now();
+  try {
+    const { busy } = await app.runner(r.inst, r.repo, r.runnerId);
+    if (busy === true) {
+      r.state = "busy";
+      log(`${r.name} is busy on GitHub, its in_progress webhook was missed`);
+      return saveState();
+    }
+    if (busy !== false) return log(`kept ${r.name}: GitHub did not say whether it is busy`);
+    await app.deleteRunner(r.inst, r.repo, r.runnerId);
+  } catch (e) {
+    return log(`kept ${r.name}: ${String(e)}`);
+  }
+  r.stopReason = "no job picked up";
+  log(`stopping ${r.name} (${r.stopReason})`);
+  await stop(r.name);
+}
+
 // Docker is the truth for which runners exist; a vanished container means the job (or the runner) is done.
 // Every job write lands in the container's writable layer (no volumes), so its --size is the job's whole disk use.
 const DISK_CHECK_MS = 15_000;
@@ -222,15 +253,19 @@ async function sync() {
   for (const c of live) {
     const r = runners.get(c.name);
     if (!r) {
-      // Left over from before a restart: let it finish its job, the 6 h cap still applies.
+      // No saved record (the dispatcher died before writing it): let it finish its job, the 6 h cap still applies.
       runners.set(c.name, { name: c.name, repo: c.repo, repoId: c.repoId, inst: 0, state: "busy", startedAt: now });
       continue;
     }
     const age = now - r.startedAt;
     const repoQueued = [...queued.values()].some((j) => j.repo === r.repo);
     if (withSize && c.bytes > config.jobDiskBytes) await retire(r, `disk: ${(c.bytes / 1e9).toFixed(1)} GB written`);
-    else if (r.state === "busy" && age > JOB_MAX_MS) await retire(r, "job ran past 6 h");
-    else if (r.state === "waiting" && ((age > IDLE_STOP_MS && !repoQueued) || age > WAIT_MAX_MS)) await retire(r, "no job picked up");
+    else if (age > JOB_MAX_MS) await retire(r, "ran past 6 h");
+    else if (r.state === "waiting" && ((age > IDLE_STOP_MS && !repoQueued) || age > WAIT_MAX_MS)) {
+      // stopReason on a waiting runner: already deregistered, only the stop is left to retry.
+      if (r.stopReason) await stop(r.name);
+      else void idleStop(r);
+    }
   }
   if (finished) void schedule();
   saveState();
@@ -334,8 +369,8 @@ async function setup(req: IncomingMessage, res: ServerResponse, url: URL) {
 
 // ---------- HTTP ----------
 const MAX_BODY = 2 * 1024 * 1024;
-// GitHub gives each delivery a unique id; a replayed signed body is dropped.
-const seenDeliveries = new Set<string>();
+// A replayed signed body is dropped. Keyed on the body's hash: the HMAC covers the body, not the delivery id header.
+const seenBodies = new Set<string>();
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   if (req.method === "GET" && url.pathname === "/health") return void res.writeHead(200).end("ok");
@@ -352,11 +387,11 @@ const server = createServer((req, res) => {
     const body = Buffer.concat(chunks);
     if (!app) return void res.writeHead(503).end();
     if (!verifySignature(app.creds.webhookSecret, body, req.headers["x-hub-signature-256"] as string | undefined)) return void res.writeHead(401).end();
-    const delivery = req.headers["x-github-delivery"];
-    if (typeof delivery !== "string" || !delivery) return void res.writeHead(400).end();
-    if (seenDeliveries.has(delivery)) return void res.writeHead(202).end();
-    seenDeliveries.add(delivery);
-    if (seenDeliveries.size > 1000) seenDeliveries.delete(seenDeliveries.values().next().value!);
+    if (!req.headers["x-github-delivery"]) return void res.writeHead(400).end();
+    const digest = createHash("sha256").update(body).digest("base64");
+    if (seenBodies.has(digest)) return void res.writeHead(202).end();
+    seenBodies.add(digest);
+    if (seenBodies.size > 1000) seenBodies.delete(seenBodies.values().next().value!);
     res.writeHead(202).end();
     try {
       onEvent(String(req.headers["x-github-event"] ?? ""), JSON.parse(body.toString("utf8")) as Payload);
@@ -382,6 +417,7 @@ async function start() {
   mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
   mkdirSync(CREDS_FILE.replace(/\/[^/]+$/, ""), { recursive: true, mode: 0o700 });
   loadApp();
+  loadState();
   housekeeping();
   await ensureNetwork().catch((e) => log(String(e)));
   await sync();
