@@ -88,7 +88,10 @@ export function createMcpServer({ token, deps, origins = [] }: Opts) {
   const authed = (h: string | undefined) => !!h?.startsWith("Bearer ") && timingSafeEqual(sha(h.slice(7)), want);
 
   return createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    // A malformed target such as "//[" makes new URL throw; on a public tunnel that must be a 400, not a crash.
+    const url = URL.parse(req.url ?? "/", "http://localhost");
+    if (!url) return send(res, 400, { error: "bad request" });
+    const path = url.pathname;
     if (path === "/health" && req.method === "GET") return send(res, 200, { ok: true, name: "burrow-mcp" });
     // Dust models: no token, so an agent or a browser can download them; the random job id is the only key.
     // Tailnet only: cloudflared requests from the public hostname always carry Cf-Connecting-Ip.
