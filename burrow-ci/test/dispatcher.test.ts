@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
@@ -68,7 +69,14 @@ async function restart(t: TestContext, records: Saved[], github = "idle") {
   await until("the dispatcher to listen", () => out.includes("listening"));
   const githubCalls = () => read(`${dir}/github.calls`).split("\n").filter((l) => l.includes("/actions/runners/"));
   const stops = () => read(`${dir}/docker.calls`).split("\n").filter((l) => l.startsWith("stop "));
-  const record = () => (JSON.parse(read(`${state}/state.json`)) as { updatedAt?: string; runners: Saved[] });
+  // A read can land halfway through the dispatcher's write: count that as "not written yet" and poll again.
+  const record = (): { updatedAt?: string; runners: Saved[] } => {
+    try {
+      return JSON.parse(read(`${state}/state.json`));
+    } catch {
+      return { runners: [] };
+    }
+  };
   // The first state write after startup: what a second restart would load.
   const persisted = async () => {
     await until("state.json", () => !!record().updatedAt);
@@ -125,6 +133,18 @@ test("a container with no saved record is treated as busy", async (t) => {
   assert.equal((await d.persisted())?.state, "busy");
   assert.deepEqual(d.githubCalls(), []);
   assert.deepEqual(d.stops(), []);
+});
+
+// Sent with node:http so the target reaches the server exactly as written.
+const rawStatus = (port: number, method: string, path: string) =>
+  new Promise<number | undefined>((resolve, reject) => {
+    request({ host: "127.0.0.1", port, method, path }, (res) => resolve(res.resume().statusCode)).on("error", reject).end();
+  });
+
+test("an unsigned request with an unparseable path gets 400 and the dispatcher keeps serving", async (t) => {
+  const d = await restart(t, []);
+  for (const method of ["GET", "POST"]) assert.equal(await rawStatus(d.port, method, "//["), 400);
+  assert.equal(await rawStatus(d.port, "GET", "/health"), 200);
 });
 
 test("a replayed signed body is dropped even under a new delivery id", async (t) => {

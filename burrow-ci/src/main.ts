@@ -372,7 +372,9 @@ const MAX_BODY = 2 * 1024 * 1024;
 // A replayed signed body is dropped. Keyed on the body's hash: the HMAC covers the body, not the delivery id header.
 const seenBodies = new Set<string>();
 const server = createServer((req, res) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
+  // A malformed target such as "//" makes new URL throw; on a public tunnel that must be a 400, not a crash.
+  const url = URL.parse(req.url ?? "/", "http://localhost");
+  if (!url) return void res.writeHead(400).end();
   if (req.method === "GET" && url.pathname === "/health") return void res.writeHead(200).end("ok");
   if (req.method === "GET" && url.pathname.startsWith("/setup/")) return void setup(req, res, url);
   if (req.method !== "POST" || url.pathname !== "/webhook") return void res.writeHead(404).end();
