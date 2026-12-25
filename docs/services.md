@@ -192,6 +192,57 @@
 
 ## Backups, Disk Hygiene & Multi-Agent Config Sync
 
-- **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Performance Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
+- **Automatic restic backups (MiniDev -> Dev `D:`)**: `minidev-backup.timer` (systemd user unit) checks hourly and makes one successful backup a day, from 03:00. With Dev `:2222` closed or MiniDev in Performance Mode it skips and tries again the next hour. `backup-minidev` still starts a run by hand. A lock stops overlapping runs, and the run uses the lowest CPU and IO priority.
+  - **Contents**: `~/cloud`, Coolify `.env`, SSH keys and backups, `pg_dumpall` of `home-postgres` and `coolify-db`, a `mysqldump` of Cap's database, and Cap's MinIO volume `cap_cap-minio-data`. Cap stays up. Excludes logs, `node_modules`, `.next`, and `.minio.sys/tmp`.
+  - **Limit**: MinIO files are copied live, after the database dump. An upload replaced or deleted during the copy can be incomplete in that one snapshot.
+  - **Retention**: 14 daily + 4 weekly snapshots, AES-256 encrypted, over SFTP (`dev-d`) to `/mnt/d/restic-minidev`.
+  - **Status**: the last line of `~/cloud/logs/backup.log` is the last real result (`backup OK`, or `backup FAILED ... last OK: <time>`), and `~/cloud/state/backup-last-ok` holds the time of the last success. Timer skips are only in `journalctl --user -u minidev-backup`.
+  - **Install** (needs `Linger=yes` and passwordless `sudo`): copy `backup-minidev.sh` to `~/cloud/scripts/` and `minidev-backup.{service,timer}` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now minidev-backup.timer`.
+  - **Test**: `scripts/minidev/test/backup.sh` runs the script, the timer and the restore below in a throwaway container (needs Docker with `--privileged`).
+
 - **Disk hygiene (`ext4.vhdx` compaction)**: Deleting files inside WSL2 does not shrink `ext4.vhdx` on Windows `C:`. After pruning large caches (for example, Rust `target/` dirs across `~/.capy` and `~/.t3` worktrees), run `sudo fstrim -v /`, stop Docker cleanly, run `wsl --shutdown`, and compact `ext4.vhdx` with Windows `diskpart` (`attach vdisk readonly` -> `compact vdisk` -> `detach vdisk`). Stale WSL2 `swap.vhdx` folders and `wsl-crashes` dumps also accumulate in `C:\Users\<user>\AppData\Local\Temp\`.
 - **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every hour and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
+
+### Restore from backup
+
+Run on MiniDev. On a rebuilt MiniDev, first restore the SSH `dev-d` entry, and take `RESTIC_PASSWORD` from the MacBook copy (`~/.config/home-cloud/restic-password.txt`).
+
+1. Stop the timer, so a half restored state is not backed up: `systemctl --user stop minidev-backup.timer`.
+2. Restore a snapshot to a staging folder. It contains secrets, so delete it when you finish.
+
+   ```bash
+   set -a; . ~/cloud/.env; set +a   # rebuilt machine: set RESTIC_PASSWORD by hand
+   r() { sudo restic -r sftp:dev-d:/mnt/d/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -o BatchMode=yes dev-d -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
+   r snapshots
+   R=/var/tmp/restore
+   r restore latest --target $R   # or a snapshot ID
+   ```
+
+3. Copy back only what you lost. Files sit under `$R` at their original path.
+
+   ```bash
+   sudo rsync -a $R$HOME/cloud/ ~/cloud/              # compose files, .env files, dumps
+   sudo rsync -a $R/data/coolify/ /data/coolify/      # Coolify .env (APP_KEY), SSH keys, backups
+   ```
+
+4. Cap (down until the last command). This replaces the current database and uploads.
+
+   ```bash
+   cd ~/cloud/cap
+   docker compose stop
+   docker compose create        # makes the volumes on a rebuilt machine
+   sudo rsync -a --delete $R/var/lib/docker/volumes/cap_cap-minio-data/_data/ "$(docker volume inspect -f '{{.Mountpoint}}' cap_cap-minio-data)/"
+   docker compose start mysql
+   until docker exec cap-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin -uroot -h127.0.0.1 ping'; do sleep 2; done
+   sudo cat $R$HOME/cloud/backups/cap-mysql.sql | docker exec -i cap-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot'
+   docker compose up -d
+   ```
+
+5. Postgres: load a dump into an **empty** server (new volume). The message `role "postgres" already exists` is normal.
+
+   ```bash
+   sudo cat $R$HOME/cloud/backups/home-postgres.sql | docker exec -i home-postgres psql -U postgres
+   sudo cat $R$HOME/cloud/backups/coolify-db.sql | docker exec -i coolify-db psql -U coolify -d postgres   # DB_USERNAME from Coolify .env
+   ```
+
+6. Check Cap plays a recording, then `sudo rm -rf $R` and `systemctl --user start minidev-backup.timer`.
