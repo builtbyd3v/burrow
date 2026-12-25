@@ -5,7 +5,7 @@
 - **Ops timers (bootstrap `scripts/minidev/batch2-setup.sh`)**: weekly Docker cleanup and 15-min health alert systemd timers.
 - **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`) and manual encrypted `restic` backups to Dev `D:`.
 - **Removed 2026-12-21 (unused)**: LiteLLM, Ollama, n8n (and its `n8n.<domain>` route and database), Webtop (and Serve `:3021`), tiktok-unfav, Browserless, Mailpit, SearXNG, Silo S3, and the standalone Redis. Coolify keeps its own `coolify-redis`.
-- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`, `/?classic=1` keeps the old dashboard), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), `moonlight-web-stream` v3.0.2 (`:3050` HTTPS), native Swift `/Applications/Burrow.app` 1.2 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp` + `x-mcp`.
+- **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), `moonlight-web-stream` v3.0.2 (`:3050` HTTPS), native Swift `/Applications/Burrow.app` 1.2 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp` + `x-mcp`.
 - **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
 
 ---
@@ -48,7 +48,7 @@
 
 <img src="assets/tandem-pc-name.png" width="472" alt="Select the MiniDev name to open its controls. The padlock shows the current screen state.">
 
-- **Routes**: signed out, `/` shows the sign-in page and `/tandem` redirects (307) to `/`. Signed in, `/` redirects to `/tandem`. `/?classic=1` keeps the old dashboard as a typed-URL fallback, also when `/tandem` answers `503` with `Tandem is unavailable.`
+- **Routes**: signed out, `/` shows the sign-in page and `/tandem` redirects (307) to `/`. Signed in, `/` redirects to `/tandem`. A broken Tandem asset answers `503` with `Tandem is unavailable.`
 - **Delivery**: `GET /tandem` builds the page per request from `control-center/tandem/` (`shell.html`, `utilities.js`, `computers.js`) with a nonce CSP and `Cache-Control: private, no-store`. Frames are limited to the MiniDev bridge (`:3050`).
 - **Polling**: `/api/overview` every 15 s while the page is visible, plus on tab return, back/forward restore, and reconnect. Between those, `GET /api/dev-state` every 5 s refreshes only Dev's power and lock state (`dev-status.sh` + `boot-signin.sh status dev`: about 0.4 s with Dev up, 2 s with Dev unreachable). After the page was hidden or covered for more than 20 s, Dev's card says **Checking…** until fresh data lands, so an old lock or power state never shows as current. A `401` sends you back to sign-in. Open container logs in Services poll every 4 s.
 - **Screen controls** show a green open padlock for an unlocked screen and a blue closed padlock for a locked screen. A tap shows progress in place. The padlock changes when `/api/screen` confirms the Windows state. Tandem discards older overview replies so they cannot undo the update.

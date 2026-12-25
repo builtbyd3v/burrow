@@ -9,16 +9,14 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
  const dns=v=>typeof v==='string'&&DNS.test(v)?v:''
  const MINI=dns(cfg.minidev),ZONE=dns(cfg.zone)
  const CORE=Array.isArray(cfg.coreContainers)?cfg.coreContainers.filter(n=>typeof n==='string'):['coolify','coolify-db','coolify-redis','coolify-proxy','coolify-sentinel','coolify-proxy-error-pages']
- const KEY=['home-postgres','coolify-proxy']
+ const KEY=['cap-cap-web-1','cap-media-server-1','cap-mysql-1','cap-minio-1','coolify-proxy']
  const SERVICES=[['Coolify',MINI&&`http://${MINI}:8000`]]
- const ROUTES=[['mcp','Burrow MCP on :3041'],['demo','demo tunnel on :18080'],['*','Coolify Traefik on :80']]
  const RESERVED=['demo','www','mcp','x']
  const PACK={railpack:'Railpack',nixpacks:'Nixpacks',static:'Static',dockerfile:'Dockerfile',dockercompose:'Compose'}
  const DEPLOY_PACKS=['railpack','nixpacks','static','dockerfile','dockercompose'],EDIT_PACKS=['railpack','nixpacks','dockerfile','static']
  const FIELDS=['subdomain','git_branch','build_pack','ports_exposes','base_directory','build_command','start_command']
- const STACKS=['batch3-hub'],STACK_NAMES=['Hub'],PCS=['MiniDev','Dev']
  // Memory only: nothing here reaches storage or the console. Env values live only in the form's textarea.
- const u={s:null,busy:new Map(),doing:new Map(),done:new Map(),notes:new Map(),all:false,swap:{stack:0,dest:1,dry:true},detail:new Map(),gh:null,ghLoading:false,cap:null,capSeq:0,log:{key:'',text:'',timer:0},pick:0,css:false}
+ const u={s:null,busy:new Map(),doing:new Map(),done:new Map(),notes:new Map(),all:false,detail:new Map(),gh:null,ghLoading:false,log:{key:'',text:'',timer:0},pick:0,css:false}
  const CSS=`.sheet a.ut-a{display:inline-flex;justify-content:center;align-items:center;gap:7px;border-radius:10px;min-height:36px;padding:7px 12px;font-size:13px;font-weight:550;background:var(--btn,var(--weak));color:inherit;text-decoration:none;white-space:nowrap;transition:background .2s}
 .sheet a.ut-a:hover{background:var(--hover,var(--weak))}.sheet a.ut-a.quiet{background:none}.sheet a.ut-a.quiet:hover{background:var(--weak)}
 .sheet .ut-log{margin:0;padding:12px;border-radius:10px;background:var(--track);border:1px solid var(--line);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;user-select:text;-webkit-user-select:text}
@@ -165,31 +163,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
  // A missing target is gone only when the list is trustworthy; Performance mode and Coolify errors send empty lists.
  const gone=(s,t,what,trusted)=>back(s,t)+say(trusted?`This ${what} no longer exists.`:gate(s)||str(s.data?.coolify?.error)||'Waiting for MiniDev status.')
 
- // Loaded on demand, never with the overview poll. Only the newest request may write u.cap.
- function loadCap(fresh){
-  const seq=++u.capSeq
-  u.cap={...u.cap,loading:true,at:Date.now()}
-  get('/api/cap-fork'+(fresh?'?fresh=1':'')).then(r=>{
-   if(seq!==u.capSeq||r.signedOut)return
-   const d=r.ok&&r.data&&typeof r.data==='object'?r.data:null
-   u.cap={data:d||u.cap.data,error:d?'':str(r.data?.error)||str(r.error)||'Could not load Cap status.',loading:false,at:Date.now()}
-   if(u.s)show(u.s)
-  })
- }
- function capCard(g){
-  if(!u.cap||!u.cap.loading&&Date.now()-u.cap.at>60000)loadCap()
-  const {data:d,error,loading}=u.cap,errs=d?.errors||{}
-  const tag=(x,k,none)=>str(x?.tag)||(errs[k]?'Unavailable':none)
-  const run=d?.run,build=run?str(run.status==='completed'?run.conclusion:run.status).replace(/_/g,' '):errs.run?'unavailable':'none yet'
-  const mac=str(d?.mac?.version)||str(d?.mac?.tag)||'Not reported yet'
-  const problem=error||Object.values(errs).map(str).filter(Boolean)[0]
-  const up=tag(d?.upstream,'upstream','No release yet'),rel=tag(d?.release,'release','No release yet')
-  const versions=str(d?.upstream?.tag)&&up===rel?up:`Upstream ${up} · Fork ${rel}`
-  const sub=d?`${versions} · Mac ${mac} · ${build}`:loading?'Loading…':'Unavailable'
-  return row('Cap 120 fps',html(sub),act('cap','capbuild','Build now','up','act',!!(g||held('cap'))))
-   +(problem?say(problem,true):'')+note('cap')
- }
-
  function services(s,g,gated){
   const list=containers(s),shown=u.all?list:KEY.map(n=>list.find(c=>c.name===n)).filter(Boolean)
   const busy=u.busy.get('backup'),hb=held('backup'),log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
@@ -201,8 +174,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    +`<div class="links">${SERVICES.map(([n,h])=>h&&!g?link(h,n):b('none',html(n),'out','act','disabled')).join('')}</div>`
    +row('Backup to Dev D:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',(busy?'aria-busy="true" ':'')+off(hb||!ready(s)))+b('log','Log','line','act'))
    +(u.notes.get('backup')?.ok===false?note('backup'):'')
-   +row('Swap stack',html(u.busy.get('swap')||u.notes.get('swap')?.text||'Hub'),b('swap','Configure','tune'))
-   +capCard(g)
    +`<div class="between"><h2>${u.all?'All':'Key'} containers</h2>${b('all',u.all?'Key only':'All containers','','quiet')}</div>`
    +(list.length?`<p class="ut-hint">${running} of ${list.length} running</p>`:'')
    +(shown.length?shown.map(c=>row(html(c.name),html(state(s,'c:'+c.name,c.state==='running'?`Running · ${str(c.mem)||'n/a'} · ${str(c.cpu)||'0%'} CPU`:str(c.status)||str(c.state))),ib(html('box/'+c.name),'right','Manage '+c.name))).join(''):say(empty))
@@ -212,15 +183,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
   return back(s,'Backup log')+note('backup')+out('backup')
    +(log.length?`<pre class="ut-log">${html(log.join('\n'))}</pre>`:say(s.data?'No backups logged yet.':'Waiting for MiniDev status.'))
- }
-
- function swap(s,g){
-  const {stack,dest,dry}=u.swap,busy=u.busy.get('swap'),hs=held('swap')
-  const sub=busy||g||(dry?'Checks the move without changing anything':ready(s)?'Both computers ready':'Both computers need Work mode')
-  return back(s,'Swap stack')+row('Stack','',buttons('stack',STACK_NAMES,stack))+row('Destination','',buttons('dest',PCS,dest))
-   +row('Mode',dry?'Dry run':'Moves the containers',buttons('swapmode',['Dry run','Swap'],dry?0:1))
-   +row('Move services',html(sub),b('move',busy?html(busy):dry?'Check':'Move','patch','mainact',(busy?'aria-busy="true" ':'')+off(hs||g||(!dry&&!ready(s)))))
-   +note('swap')+out('swap')
  }
 
  function box(s,name,g){
@@ -257,8 +219,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    +(err?say(err,true):'')
    +`<h2>Coolify apps</h2>`
    +(list.length?list.map(a=>row(html(str(a.name)||a.uuid),html(str(a.repo))+' · '+html(state(s,'a:'+a.uuid,str(a.status)||'Unknown')),b(html('app/'+a.uuid),'Manage','tune','act',off(g)))).join(''):say(s.data?'No apps yet. Deploy one with New app.':'Waiting for MiniDev status.'))
-   +`<h2>Tunnel routes</h2>`
-   +(ZONE?ROUTES.map(([sub,to])=>{const h=`${sub}.${ZONE}`;return row(html(h),html(to),sub==='*'?'':link('https://'+h,'Open','quiet'))}).join(''):say('Zone is not configured.'))
  }
 
  // ---- Forms (kept across re-renders by the core while s.sub is edit/<id>) ----
@@ -517,7 +477,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const gated=g?`<p role="status">${html(g)}</p>${b('home','Computers','left')}`:''
   let body
   try{
-   body=a==='log'?backupLog(s):a==='swap'?swap(s,g):a==='box'?box(s,v,g):a==='app'?app(s,v,g,gated)
+   body=a==='log'?backupLog(s):a==='box'?box(s,v,g):a==='app'?app(s,v,g,gated)
     :a==='edit'?(v==='new'?deployForm(s,g,gated):edit(s,v,g,gated)):s.page===1?services(s,g,gated):deploy(s,g,gated)
   }catch{body=back(s,'Unavailable')+say('This view could not be shown.',true)}
   queueMicrotask(()=>{
@@ -535,7 +495,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const g=gate(s)
   switch(op){
   case 'back':case 'close':s.sub=path.pop()||null;return render(s,true)
-  case 'log':case 'swap':return open(op)
+  case 'log':return open(op)
   case 'box':if(NAME.test(v))open('box/'+v);return
   case 'app':if(UUID.test(v)&&!g)open('app/'+v);return
   case 'edit':
@@ -545,24 +505,13 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    return
   case 'retry':if(UUID.test(v)){u.detail.delete(v);render(s)}return
   case 'all':u.all=!u.all;return render(s)
-  case 'stack':case 'dest':u.swap[op]=v==='1'?1:0;return render(s)
-  case 'swapmode':u.swap.dry=v!=='1';return render(s)
   case 'refresh':
    if(u.busy.has('refresh'))return
-   u.busy.set('refresh','Refreshing…');if(s.page===1)loadCap(true);render(s)
+   u.busy.set('refresh','Refreshing…');render(s)
    return refresh(s).finally(()=>{u.busy.delete('refresh');render(u.s||s)})
   case 'backup':
    if(!ready(s)||held('backup'))return
    return task(s,'backup','Backing up…',()=>call('/api/backup'),'Backup complete',null,'backup')
-  case 'capbuild':
-   if(g||held('cap'))return
-   return task(s,'cap','Triggering…',()=>call('/api/cap-fork'),'Build triggered',()=>loadCap(true),'capbuild')
-  case 'move':{
-   const {stack,dest,dry}=u.swap,label=`${STACK_NAMES[stack]} to ${PCS[dest]}`
-   if(g||held('swap')||(!dry&&!ready(s)))return
-   if(!dry&&!confirmed)return armControl(button,'Swap?','Move '+label)
-   return task(s,'swap',dry?'Checking…':'Moving '+label+'…',()=>call('/api/swap',{stack:STACKS[stack],direction:dest?'to-dev':'to-minidev',dryRun:dry}),(dry?'Dry run passed: ':'Moved ')+label,null,'move')
-  }
   case 'start':case 'restart':case 'halt':{
    const c=NAME.test(v)&&findBox(s,v),k='c:'+v
    if(!c||g||held(k))return
