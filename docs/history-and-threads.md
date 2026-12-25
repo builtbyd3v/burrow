@@ -2,8 +2,8 @@
 
 ## TL;DR
 - Burrow evolved from an initial two-PC WSL2 coding cloud into a full self-hosted platform across MiniDev, Dev, and MacBook with a Next.js 16 Control Center PWA, native Swift `Burrow.app`, zero-dependency `burrow-mcp` server, and CI guardrails.
-- Every major component from Batch 1 through Batch 4B, Tandem, `x-mcp`, Dust 3D, and Nemotron decision model is deployed and verified live.
-- Explicitly cut items (kept out on purpose to minimize surface area and RAM): Jellyfin, Syncthing, TypeWhisper, Diun push alerts, Colima, and Sunshine on MacBook. (ComfyUI was later added on demand for Dust 3D only, and password-protected Moonlight Web Stream v3.0.2 replaced the old `:3032` container for Tandem/iOS.)
+- Every major component from Batch 1 through Batch 4B, Tandem, and `x-mcp` is deployed and verified live.
+- Explicitly cut items (kept out on purpose to minimize surface area and RAM): Jellyfin, Syncthing, TypeWhisper, Diun push alerts, Colima, and Sunshine on MacBook. Password-protected Moonlight Web Stream v3.0.2 replaced the old `:3032` container for Tandem/iOS.
 - Key architectural lessons and resolved bugs are recorded below so future changes never repeat them.
 
 ---
@@ -24,10 +24,10 @@
    - Configured Dev zero-idle (`ApolloService` Manual, trigger-less WSL task, Performance Mode stops Apollo + WSL2) and solved S5 Wake-on-LAN across WSL2 mirrored networking.
    - Replaced letterboxed Moonlight Web (`:3032`) with native Moonlight fullscreen via `burrow-stream` (`HEVC RExt 4:4:4`, 120 Hz, SudoVDA native Retina sizing) and built native Swift `/Applications/Burrow.app`.
    - Added Coolify GitHub App quick-deploy (`deploy-repo` + Deploy tab repo picker, write-only `.env` vars, edit/delete CRUD, fail-closed log masking).
-   - Shipped zero-dependency Node 24 TypeScript `burrow-mcp` Streamable HTTP server (now 12 allowlisted tools and 19 unit tests) and isolated `x-mcp` (9 tools, SQLite spend ledger, 31 unit tests).
+   - Shipped zero-dependency Node 24 TypeScript `burrow-mcp` Streamable HTTP server (now 10 allowlisted tools and 15 unit tests) and isolated `x-mcp` (9 tools, SQLite spend ledger, 31 unit tests).
    - Added GitHub Actions CI (`ci.yml` + `react-doctor`), zero-dependency `.githooks/pre-commit`, boot-time `:3041` MCP bind fix, and `Burrow.app` v1.2 offline/502 retry backoff + 10 s load timeout + emergency plug cut.
 5. **Tandem, Mobile, On-Demand AI & Power Controls**
-   - Shipped Tandem UI (`/tandem`), Burrow iOS/iPadOS app v1.1, password-protected `moonlight-web-stream:v3.0.2` (`:3050`), Private Mode, screen lock/unlock + 1Password unlock, one-time auto-login, Restart/Shut down, Voice Monkey plug cut, Cap (`cap.<domain>`), Dust 3D on Dev ComfyUI (`:8188`), and Nemotron 3.5 Decision 8B (`/v1/systemone`).
+   - Shipped Tandem UI (`/tandem`), Burrow iOS/iPadOS app v1.1, password-protected `moonlight-web-stream:v3.0.2` (`:3050`), Private Mode, screen lock/unlock + 1Password unlock, one-time auto-login, Restart/Shut down, Voice Monkey plug cut, and Cap (`cap.<domain>`). OpenBot, local Qwen, Nemotron, and Dust 3D were removed 2026-12-25.
    - Updated MiniDev RGB off task to use the `OpenRGB` service (`minidev-lights-off.ps1`) so GPU, RAM DIMMs, and board all stay dark after boot.
 
 ---
@@ -40,6 +40,7 @@
 - Diun container update push alerts
 - Colima on MacBook (replaced by standalone Docker CLI targeting MiniDev)
 - Sunshine on MacBook
+- OpenBot, local Qwen, Nemotron, and Dust 3D (removed 2026-12-25)
 - Unauthenticated Moonlight Web (`:3032`; replaced by password-protected `moonlight-web-stream:v3.0.2` on Serve `:3050`)
 
 ---

@@ -2,7 +2,7 @@
 // requests get one application/json response, notifications get 202. No SSE, so GET/DELETE are 405.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { DUST_DIR, InputError, TOOLS, UUID, type Deps } from "./tools.ts";
+import { InputError, TOOLS, type Deps } from "./tools.ts";
 
 // Newest first: an unknown client version gets our newest one, per the lifecycle spec.
 export const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -90,13 +90,6 @@ export function createMcpServer({ token, deps, origins = [] }: Opts) {
   return createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     if (path === "/health" && req.method === "GET") return send(res, 200, { ok: true, name: "burrow-mcp" });
-    // Dust models: no token, so an agent or a browser can download them; the random job id is the only key.
-    // Tailnet only: cloudflared requests from the public hostname always carry Cf-Connecting-Ip.
-    const glb = /^\/dust\/([^/]+)\/model\.glb$/.exec(path);
-    if (glb && req.method === "GET" && UUID.test(glb[1]!) && !req.headers["cf-connecting-ip"]) {
-      const body = await deps.readBytes(`${DUST_DIR}/${glb[1]}/model.glb`).catch(() => null);
-      if (body) return void res.writeHead(200, { "Content-Type": "model/gltf-binary", "Content-Length": body.length }).end(body);
-    }
     if (path !== "/mcp") return send(res, 404, { error: "not found" });
     // DNS-rebinding guard from the transport spec: a browser Origin must be on the list.
     const origin = req.headers.origin;
