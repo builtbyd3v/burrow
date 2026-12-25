@@ -25,7 +25,7 @@ const TOOLS = ["bash", "sh", "sed", "head", "date", "mkdir", "mktemp", "sync", "
 
 try {
   for (const d of ["bin", "secrets", "state", "scripts"]) mkdirSync(p(d));
-  for (const f of ["auto-login.sh", "restart-pc.sh"]) writeFileSync(join(scripts, f), readFileSync(join(repo, f)), { mode: 0o755 });
+  for (const f of ["auto-login.sh", "restart-pc.sh", "shutdown-pc.sh", "dev-lights.sh"]) writeFileSync(join(scripts, f), readFileSync(join(repo, f)), { mode: 0o755 });
   const signin = readFileSync(join(repo, "boot-signin.sh"), "utf8");
   eq(signin.split('"/tmp/burrow-screen-').length, 3, "boot-signin.sh screen lock path changed: update this copy step");
   writeFileSync(join(scripts, "boot-signin.sh"), signin.replaceAll('"/tmp/burrow-screen-', `"${dir}/burrow-screen-`), { mode: 0o755 });
@@ -47,6 +47,7 @@ case $cmd in
   *"-Action status"*) cat '${p("screen")}' ;;
   *"-Action unlock"*) cat > /dev/null; echo RAW-UNLOCK-OUTPUT; sleep "\${FAKE_UNLOCK_S:-0}"; [ -f '${p("unlock-broken")}' ] || echo unlocked > '${p("screen")}' ;;
   "whoami /priv") echo SeShutdownPrivilege ;;
+  *burrow-lights.ps1*) [ -f '${p("lights-fail")}' ] && { cat '${p("lights-fail")}'; exit "\${FAKE_LIGHTS_RC:-0}"; }; echo "lights ok" ;;
   shutdown*) [ -f '${p("ssh-fail")}' ] && exit 255; exit 0 ;;
 esac
 `,
@@ -83,7 +84,7 @@ esac
   };
   const check = (h: string) => al("check", h).stdout.trim();
   const reset = () => {
-    for (const f of ["ssh-log", "nc-log", "sudo-log", "unlock-broken", "ssh-fail", "dev-up", "stop-fail"]) rmSync(p(f), { force: true });
+    for (const f of ["ssh-log", "nc-log", "sudo-log", "unlock-broken", "ssh-fail", "dev-up", "stop-fail", "lights-fail"]) rmSync(p(f), { force: true });
   };
   const flag = (h: string) => p("state", `auto-login-${h}`);
   const setBoot = (bridge: string, t: number) => writeFileSync(p(`boot-${bridge}`), `${t}\r\n`);
@@ -446,6 +447,43 @@ esac
   // The script source never builds a forced or delayed (implied /f) shutdown.
   const src = readFileSync(join(repo, "restart-pc.sh"), "utf8");
   for (const l of src.split("\n").filter((l) => /shutdown \//.test(l) && !l.trim().startsWith("#"))) doesNotMatch(l, forced);
+
+  // ---- dev-lights.sh: a failed Windows script is a failure and leaves the cached state alone ----
+  reset();
+  writeFileSync(p("dev-up"), "");
+  const lights = () => read("state/lights-dev").trim();
+  // Exit 0 with an error line is what a burrow-lights.ps1 from before this check does.
+  for (const line of ["OpenRGB error: stub", "OpenRGB missing at C:\\stub", "Kraken LCD error: stub"]) {
+    for (const [was, want, rc] of [["off", "on", "0"], ["on", "off", "1"]]) {
+      writeFileSync(p("state", "lights-dev"), `${was}\n`);
+      writeFileSync(p("lights-fail"), `${line}\r\n`);
+      r = sh("dev-lights.sh", [want], { FAKE_LIGHTS_RC: rc });
+      eq(r.status, 1, `${line} rc=${rc}`);
+      ok(r.stderr.includes(line), r.stderr);
+      eq(lights(), was);
+      rmSync(p("lights-fail"));
+      eq(sh("dev-lights.sh", [want]).status, 0);
+      eq(lights(), want);
+    }
+  }
+
+  // ---- Dev restart and shutdown: the boot task turns the lights off, so the cached state follows ----
+  for (const script of ["restart-pc.sh", "shutdown-pc.sh"]) {
+    const on = () => writeFileSync(p("state", "lights-dev"), "on\n");
+    reset();
+    writeFileSync(p("dev-up"), "");
+    on();
+    eq(sh(script, ["dev", "--dry-run"]).status, 0, script);
+    eq(lights(), "on", `${script} dry run`);
+    writeFileSync(p("ssh-fail"), "");
+    eq(sh(script, ["dev"]).status, 1, script);
+    eq(lights(), "on", `${script} failed`);
+    rmSync(p("ssh-fail"));
+    eq(sh(script, ["minidev"], { BURROW_RESTART_RECOVER_S: "0" }).status, 0, script);
+    eq(lights(), "on", `${script} minidev`);
+    eq(sh(script, ["dev"]).status, 0, script);
+    eq(lights(), "off", script);
+  }
 
   console.log("power script tests passed");
 } finally {
