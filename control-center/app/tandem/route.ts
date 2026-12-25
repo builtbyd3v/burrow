@@ -5,7 +5,7 @@ import { CORE_CONTAINERS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-// Literal NEXT_PUBLIC_* reads, as in app/ui/views.tsx, so the build inlines the deployed hosts.
+// Literal NEXT_PUBLIC_* reads so the build inlines the deployed hosts.
 const config = {
   minidev: process.env.NEXT_PUBLIC_MINIDEV_HOST || "minidev.tailnet.ts.net",
   dev: process.env.NEXT_PUBLIC_DEV_HOST || "dev.tailnet.ts.net",
