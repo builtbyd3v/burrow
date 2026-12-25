@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { VERSIONS, createMcpServer } from "../src/mcp.ts";
@@ -50,6 +51,12 @@ test("health answers without auth and without secrets", async () => {
   const res = await fetch(`${base}/health`);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { ok: true, name: "burrow-mcp" });
+});
+
+test("a target new URL cannot parse gets 400 and the server keeps running", async () => {
+  const status = await new Promise((done, fail) => get(base, { path: "//[" }, (res) => done(res.resume().statusCode)).on("error", fail));
+  assert.equal(status, 400);
+  assert.equal((await fetch(`${base}/health`)).status, 200);
 });
 
 test("rejects missing, wrong and wrong-length tokens with 401", async () => {
