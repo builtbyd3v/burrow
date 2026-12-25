@@ -11,7 +11,8 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
  const CORE=Array.isArray(cfg.coreContainers)?cfg.coreContainers.filter(n=>typeof n==='string'):['coolify','coolify-db','coolify-redis','coolify-proxy','coolify-sentinel','coolify-proxy-error-pages']
  const KEY=['cap-cap-web-1','cap-media-server-1','cap-mysql-1','cap-minio-1','coolify-proxy']
  const SERVICES=[['Coolify',MINI&&`http://${MINI}:8000`]]
- const RESERVED=['demo','www','mcp','x']
+ const ROUTES=[['mcp','Burrow MCP on :3041'],['x','X MCP on :3043'],['hooks','burrow-ci on :3044'],['demo','demo tunnel on :18080'],['*','Coolify Traefik on :80']]
+ const RESERVED=['demo','www','mcp','x','hooks'] // same as lib/repo.ts; views.test.mts checks it
  const PACK={railpack:'Railpack',nixpacks:'Nixpacks',static:'Static',dockerfile:'Dockerfile',dockercompose:'Compose'}
  const DEPLOY_PACKS=['railpack','nixpacks','static','dockerfile','dockercompose'],EDIT_PACKS=['railpack','nixpacks','dockerfile','static']
  const FIELDS=['subdomain','git_branch','build_pack','ports_exposes','base_directory','build_command','start_command']
@@ -219,6 +220,8 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
    +(err?say(err,true):'')
    +`<h2>Coolify apps</h2>`
    +(list.length?list.map(a=>row(html(str(a.name)||a.uuid),html(str(a.repo))+' · '+html(state(s,'a:'+a.uuid,str(a.status)||'Unknown')),b(html('app/'+a.uuid),'Manage','tune','act',off(g)))).join(''):say(s.data?'No apps yet. Deploy one with New app.':'Waiting for MiniDev status.'))
+   +`<h2>Tunnel routes</h2>`
+   +(ZONE?ROUTES.map(([sub,to])=>{const h=`${sub}.${ZONE}`;return row(html(h),html(to),sub==='*'?'':link('https://'+h,'Open','quiet'))}).join(''):say('Zone is not configured.'))
  }
 
  // ---- Forms (kept across re-renders by the core while s.sub is edit/<id>) ----
@@ -328,7 +331,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const fd=fields(f),changed={}
   for(const n of FIELDS){const v=String(fd.get(n)??'');if(v!==d.app[n])changed[n]=v}
   // Only changed fields are checked and sent: an untouched custom domain, port list or compose pack stays valid.
-  if(changed.subdomain!==undefined&&(!SUB.test(changed.subdomain)||RESERVED.includes(changed.subdomain)))return formError(f,'Subdomain: lowercase letters, digits, inner dashes. demo, www, mcp and x are reserved.')
+  if(changed.subdomain!==undefined&&(!SUB.test(changed.subdomain)||RESERVED.includes(changed.subdomain)))return formError(f,'Subdomain: lowercase letters, digits, inner dashes. demo, www, mcp, x and hooks are reserved.')
   const br=changed.git_branch,port=changed.ports_exposes
   if(br!==undefined&&(!BRANCH.test(br)||br.startsWith('-')||br.includes('..')))return formError(f,'Enter a valid branch.')
   if(port!==undefined&&(!/^\d{1,5}$/.test(port)||+port<1||+port>65535))return formError(f,'Port must be 1 to 65535.')

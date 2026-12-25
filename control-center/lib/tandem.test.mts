@@ -137,3 +137,5 @@ eq(formatBackupStatus(["raw line without timestamp"], nowMs), "raw line without 
 eq(formatBackupStatus(["2026-99-99T00:00:00Z invalid date"], nowMs), "2026-99-99T00:00:00Z invalid date");
 
 console.log("tandem tests passed");
+
+await import("./views.test.mts"); // Tandem route list and reserved subdomains
