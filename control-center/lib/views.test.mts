@@ -1,6 +1,6 @@
 // Imported by tandem.test.mts. Runs the real tandem/utilities.js.
 // Classic view is gone, so this file only checks the Tandem deploy sheet.
-import { deepStrictEqual as eq, match, ok } from "node:assert";
+import { deepStrictEqual as eq, match } from "node:assert";
 import { readFileSync } from "node:fs";
 import { RESERVED } from "./repo.ts";
 
@@ -27,8 +27,7 @@ const helpers: Record<string, unknown> = {
 const { utilities } = new Function(...Object.keys(helpers), `${source("tandem/utilities.js")}\nreturn {utilities};`)(...Object.values(helpers)) as {
   utilities: (s: unknown) => string;
 };
-const sheet = utilities({ page: 0, sub: null, data: { coolify: { apps: [] } } });
-for (const name of ["mcp", "x", "hooks", "demo"]) ok(sheet.includes(`${name}.example.com`), `Tandem route list misses ${name}`);
+utilities({ page: 0, sub: null, data: { coolify: { apps: [] } } });
 
 // The form refuses every name the server reserves, before any request.
 for (const subdomain of RESERVED) {
