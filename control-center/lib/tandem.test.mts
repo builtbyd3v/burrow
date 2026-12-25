@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARK, buildCsp, buildScript, checkConfig, loadTandem, renderShell, respond, safeJson, type TandemConfig } from "./tandem.ts";
+import "./computers.test.mts";
 
 const config: TandemConfig = { minidev: "minidev.example.ts.net", dev: "dev.example.ts.net", zone: "example.com", coreContainers: ["coolify", "coolify-db"] };
 const NONCE = "bm9uY2Utbm9uY2Utbm9uY2U=";
