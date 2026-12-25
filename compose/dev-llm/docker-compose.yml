@@ -1,5 +1,10 @@
 # Dev WSL2: OpenAI-compatible llama.cpp GPU inference server (CUDA 12), Work Mode only.
-# Set DEV_TAILSCALE_IP, LLM_MODEL_DIR, LLM_MODEL_FILE, and LLM_MODEL_ALIAS in .env before running `docker compose up -d`.
+# Container name is dev-llm. No models are bundled.
+# Example, once a GGUF is in LLM_MODEL_DIR:
+#   LLM_MODEL_FILE=example.gguf
+#   LLM_MODEL_ALIAS=local-llm
+# Set DEV_TAILSCALE_IP and LLM_MODEL_FILE in .env before `docker compose up -d`.
+# Without LLM_MODEL_FILE the container does not start. Nothing else in this repo calls it.
 # Defaults kept on purpose: --fit on (auto-places MoE layers with ~1 GiB VRAM headroom) and --lazy-mode auto
 # (streams cold tables from NVMe on demand).
 name: dev-llm
@@ -11,7 +16,7 @@ services:
     network_mode: host        # binds the Tailscale IP only (mirrored networking); LAN gets nothing
     volumes: ["${LLM_MODEL_DIR:-./models}:/models:ro"]
     command: >
-      -m /models/${LLM_MODEL_FILE:-model.gguf} --alias ${LLM_MODEL_ALIAS:-local-llm}
+      -m /models/${LLM_MODEL_FILE:?Set LLM_MODEL_FILE} --alias ${LLM_MODEL_ALIAS:-local-llm}
       --host ${DEV_TAILSCALE_IP:?Set DEV_TAILSCALE_IP} --port 8081
       -c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048
     healthcheck:   # image default probes localhost:8080, which this bind never serves

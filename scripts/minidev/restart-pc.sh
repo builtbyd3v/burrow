@@ -36,4 +36,10 @@ if ! timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "$BRIDGE" "$CMD"; then
   [ $docker_was_up = 0 ] || start_docker
   exit 1
 fi
+# Dev's boot task turns its lights off, so the cached state follows.
+if [ "$PC" = dev ]; then
+  STATE="${BURROW_CLOUD_DIR:-$HOME/cloud}/state"
+  mkdir -p "$STATE"
+  echo off > "$STATE/lights-dev"
+fi
 echo "Restarting $NAME."

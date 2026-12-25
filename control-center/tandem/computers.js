@@ -50,6 +50,7 @@ function blank(i){return {known:false,up:false,mode:null,locked:null,starting:fa
 function derive(d,i){
  const h=blank(i)
  if(!d)return h
+ h.probed=true
  const auto=d.autoLogin?.[hostKey[i]]
  h.autoKnown=typeof auto==='boolean';h.auto=auto===true
  h.private=d.privateMode?.[hostKey[i]]===true
@@ -87,7 +88,7 @@ function derive(d,i){
 }
 function fresh(id){return {id,local:{},data:null,hosts:[blank(0),blank(1)],power:[null,null],unconfirmed:[null,null],writing:[null,null,null],screenBusy:[null,null],netPrev:[null,null],netRate:[null,null],lastOkAt:0,refreshing:false,ops:0,sel:0,metric:0,page:0,sub:null,history:[],t:0,epoch:0,values:[],last:0,visible:true,spin:0,tilt:-.22,roll:0,velocity:0,weights:[1,0,0,0],mouse:[0,0],lean:[0,0],slide:0,flip:0,connected:true,link:null,drag:null,freeze:null}}
 const dot=h=>`<i class="dot ${!h.up?'off':h.live?'live':''}"></i>`
-const status=h=>h.power?(h.power==='power'?'Shutting down':'Restarting'):!h.known?(h.lost?'Unreachable':'Checking'):!h.up?'Offline':h.live?'Streaming':h.starting?'Starting':h.locked?'Locked':h.locked===false?'Unlocked':'Online'
+const status=h=>h.power?(h.power==='power'?'Shutting down':'Restarting'):!h.known?(h.lost?'Unreachable':h.probed?'Unknown':'Checking'):!h.up?'Offline':h.live?'Streaming':h.starting?'Starting':h.locked?'Locked':h.locked===false?'Unlocked':'Online'
 function stateLabel(h,busy,compact=false){
  const padlock=compact&&h.up&&!h.power&&!h.starting&&h.locked!=null
  const main=busy?(busy==='lock'?'Locking…':'Unlocking…'):padlock?(h.live?'Streaming':''):status(h)
@@ -996,9 +997,14 @@ let revision=0
 function committed(s,i,patch){
  revision++
  Object.assign(s.hosts[i],patch)
- if(patch.mode!=null){
-  const source=i?s.data?.dev:s.data?.minidevMode
-  if(source)source.state=patch.mode?'performance':'work'
+ const d=s.data,host=hostKey[i]
+ if(d){
+  const source=i?d.dev:d.minidevMode
+  if(patch.mode!=null&&source)source.state=patch.mode?'performance':'work'
+  if(patch.lights!=null)d.devLights=patch.lights
+  if(patch.private!=null)(d.privateMode??={})[host]=patch.private
+  if(patch.auto!=null)(d.autoLogin??={})[host]=patch.auto
+  if(patch.apollo!=null)d.devApollo=patch.apollo?'running':'stopped'
  }
  if(s.watch)patchViewer(s)
  else if(settledUI(s))render(s)
@@ -1101,7 +1107,7 @@ async function loadOverview(s){
   if(s.fails<2){note(s);return}
   s.data=null
  }else{
-  s.fails=0;s.problem=null;s.data=d;s.lastOkAt=s.devAt=Date.now()
+  s.fails=0;s.problem=null;s.data=d;s.plug=d.minidevPlugConfigured===true;s.lastOkAt=s.devAt=Date.now()
   // A light Dev check that answered while this overview ran is newer than its Dev fields.
   const v=s.devState
   if(v&&v.at>t0){if(v.dev)d.dev=v.dev;if(v.screen)d.devScreen=v.screen}
@@ -1145,7 +1151,7 @@ async function loadOverview(s){
 function healthIssues(s){
  const issues=[],d=s.data
  if((s.lastOkAt>0&&Date.now()-s.lastOkAt>45000)||s.fails>0)issues.push({kind:'stale',text:'Readings stale'})
- if(d?.minidevMode?.state==='work'){
+ if(d&&d.minidevMode?.state!=='performance'){
   if(d.host?.cloudflaredActive===false)issues.push({kind:'service',text:'Cloudflared stopped'})
   if(Array.isArray(d.containers)){
    for(const c of d.containers)if(c&&KEY_BOXES.includes(c.name)&&c.state!=='running')issues.push({kind:'service',text:c.name+' stopped'})
@@ -1958,7 +1964,7 @@ function unbusy(s,k){
 }
 const WRITES=['auto','lights','reboot','power','cycle','lock','wake','mode','play','end','endview','private','apollo']
 const native=()=>window.burrowDevice==='phone'||window.burrowDevice==='tablet'
-const plugShown=s=>!native()&&s.data?.minidevPlugConfigured===true
+const plugShown=s=>!native()&&s.plug===true
 const apolloURL=i=>`https://${BURROW[hostKey[i]]}:47990`
 const bridgeURL=()=>`https://${BURROW.minidev}:3050/`
 function act(s,code,button){

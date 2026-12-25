@@ -5,9 +5,9 @@
 - **Milestone 2 (Native Retina fullscreen streaming + `Burrow.app` + Web Stream)**: shipped and verified live (`HEVC RExt 4:4:4`, 120 Hz, ~3.3 ms VideoToolbox decode, 0% drops). Old unauthenticated Moonlight Web (`:3032`) was removed and later replaced by password-protected `moonlight-web-stream:v3.0.2` on Tailscale Serve `:3050` for Tandem/iOS. Native Swift `Burrow.app` v1.2 handles Control Center window, menu bar actions, `burrow://` links, emergency plug cut, and offline/502 retry backoff.
 - **Milestone 3 (Repo-to-runtime deploy + CI)**: shipped. `deploy-control-center.sh` builds in the repo first before syncing live; GitHub Actions CI (`ci.yml`) and `.githooks/pre-commit` run typecheck, lint, tests, build, `bash -n`, and `react-doctor`.
 - **Milestone 4 (Private GitHub quick-deploy + full app management)**: shipped. Coolify GitHub App, `deploy-repo` CLI, Control Center Deploy tab (searchable repo picker, Railpack default, write-only `.env` vars, fail-closed log secret masking, edit settings, delete env vars/apps).
-- **Milestone 5 (`burrow-mcp` agent control plane)**: shipped. Zero-dependency Node 24 TypeScript Streamable HTTP MCP server with 12 allowlisted tools, constant-time Bearer auth, 19 unit tests, and boot-safe `:3041` local bind behind Serve `:3040` and Cloudflare Tunnel.
+- **Milestone 5 (`burrow-mcp` agent control plane)**: shipped. Zero-dependency Node 24 TypeScript Streamable HTTP MCP server with 10 allowlisted tools, constant-time Bearer auth, 15 unit tests, and boot-safe `:3041` local bind behind Serve `:3040` and Cloudflare Tunnel.
 - **Milestone 6 (Tandem UI, iOS app, power/screen controls)**: shipped. Tandem UI at `/tandem`, Burrow iOS/iPadOS app v1.1, Private Mode, screen lock/unlock + 1Password unlock, one-time auto-login, Restart/Shut down, and Voice Monkey emergency plug cut.
-- **Milestone 7 (`x-mcp` + Dust 3D + Nemotron decision model)**: shipped. Isolated X API v2 MCP server (`:3043`, 9 tools, SQLite spend ledger, 31 unit tests), on-demand Dust 3D on Dev ComfyUI (`:8188`) + MCP tools, and Nemotron 3.5 Decision 8B (`/v1/systemone`) on Dev `:8081` and Mac `:8082`.
+- **Milestone 7 (`x-mcp`)**: shipped. Isolated X API v2 MCP server (`:3043`, 9 tools, SQLite spend ledger, 31 unit tests). Dust 3D and the Nemotron decision model were removed 2026-12-25.
 
 ---
 
@@ -42,6 +42,6 @@ Shipped:
 
 ## Milestone 5: Burrow MCP Server (done)
 
-1. Zero-dependency Node 24 TypeScript Streamable HTTP server (`mcp-server/`) exposing 12 allowlisted tools over Tailscale Serve `:3040` and Cloudflare Tunnel (`mcp.<domain>`).
+1. Zero-dependency Node 24 TypeScript Streamable HTTP server (`mcp-server/`) exposing 10 allowlisted tools over Tailscale Serve `:3040` and Cloudflare Tunnel (`mcp.<domain>`).
 2. Moved local listener from `:3040` to `:3041` to eliminate a boot-time port clash with Tailscale Serve on WSL2 mirrored networking.
-3. Covered by 19 unit tests (`node --test`) verifying auth, origin checks, protocol negotiation, injection rejection, log capping, Dust 3D job handling, and Performance Mode backup guardrails.
+3. Covered by 15 unit tests (`node --test`) verifying auth, origin checks, protocol negotiation, injection rejection, log capping, and Performance Mode backup guardrails.

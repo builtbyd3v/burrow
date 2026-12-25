@@ -25,7 +25,6 @@
 | Public Demo Tunnel | `https://demo.example.com` (`127.0.0.1:18080`) | Public (Cloudflare) | - | Reverse SSH tunnel filled on demand by Mac `demo <port>` |
 | Apollo (MiniDev & Dev) | `https://<host>:47990` (stream `:47989`) | Tailscale / LAN | - | Apollo 0.4.6 + SudoVDA (`headless_mode = enabled`, `dd_configuration_option = ensure_only_display`). Dev `ApolloService` is `Manual` |
 | Moonlight Web Stream v3.0.2 | `https://minidev.tailnet.ts.net:3050` (`127.0.0.1:3051` -> Serve `:3050`), WebRTC UDP `40000-40100` | Tailscale HTTPS, password login (admin user = Apollo username, password in `~/cloud/secrets/web-pass`). The Serve identity header is off: Serve adds it to cross-site requests and the stream WebSocket checks no Origin | 512m | `compose/web-stream/docker-compose.yml` (live `~/cloud/web-stream/`, volume `web-stream-server` holds pairing certs). Both PCs are paired. Re-pair: `POST /api/pair` on the bridge, then `dev-apollo.sh pin <host> <PIN>`, then give the `Burrow web` client full permissions (Apollo `POST /api/clients/update`, `perm` like the Mac client); new clients only get view + list, and launch fails with `403 Permission denied` |
-| OpenBot (personal assistant bots, Grok Bot replacement; auto-updates) | no port: clients reach it through the openbot.run account service (signaling) | OpenBot account (email code) | 3G (drop-in `/etc/systemd/system/openbot.service.d/burrow-limits.conf`, also `OOMScoreAdjust=0`; upstream unit asks for 90% and -500; the same drop-in binds `/etc/openbot/hosts` over `/etc/hosts` for this service only, blocking `analytics.openbot.run`, because the in-app analytics switch only unlinks events from the account) | systemd `openbot.service` as system user `openbot` (home `/var/lib/openbot`), installed under `/opt/OpenBot`, daily `openbot-update.timer`. Agents run unsandboxed as `openbot`. Dev runs the Windows app as a second published server only in Work Mode: `t3-work-mode.ps1` starts it via the `Burrow-OpenBot` task, `t3-performance-mode.ps1` stops it. Remove: `sudo openbot uninstall` |
 
 ---
 
@@ -42,28 +41,8 @@
 - **Endpoint**: `http://dev.tailnet.ts.net:8081/v1` (OpenAI-compatible API, `/health`). Binds Dev's Tailscale IP only (`network_mode: host`), so the home LAN gets nothing.
 - **Runtime**: `ghcr.io/ggml-org/llama.cpp:server-cuda` (CUDA 12, avoiding `server-cuda13` `sm_89` MMQ regression), `restart: unless-stopped`.
 - **Tuning flags**: `-c 65536 -np 1 -fa on -ctk q8_0 -ctv q8_0 -t 8 -tb 14 -b 2048 -ub 2048`. Keeps `--fit on` (auto-places MoE layers across VRAM and system RAM with ~1 GiB VRAM headroom) and `--lazy-mode auto` (streams cold tables from NVMe on demand).
-- **Measured on RTX 4070 Ti (12 GB VRAM) + 9800X3D with a 35B-A3B Q4 MoE GGUF**: ~1,100 tok/s prompt eval and ~42 tok/s generation at 2.65k prompt tokens; ~1,650 tok/s prompt eval and 38 to 39 tok/s generation at 48k context with zero swap and steady 10.8 GB VRAM.
 - **Lifecycle**: Starts automatically when Dev enters Work Mode (`/health` returns 200 in ~17 s) and stops cleanly on Performance Mode `wsl --shutdown`.
-- **Client (personal use)**: `opencode` v2.5.0 on Dev and MiniDev WSL2 (`~/.opencode/bin/opencode`). `~/.config/opencode/opencode.json` defines provider `dev-pc` -> `http://dev.tailnet.ts.net:8081/v1` with models `qwen4-35b-a3b` and `qwen4-uncensored`; T3 Code enables it via `providerInstances.opencode`. Mac Qwen models stay Mac-only (`127.0.0.1`).
-
-## Decision model on Dev (Nemotron 3.5 Decision 8B, Work Mode only)
-
-- **What**: a classifier, not a chat model. `POST http://dev.tailnet.ts.net:8081/v1/systemone` with `"model": "nemotron-decision"`, a `state`, and typed `questions` (`choice`, `noul`, `score`) returns probabilities, not text. Same request and response shape as TypeSafe's hosted Jev API.
-- **Where**: preset `[nemotron-decision]` in Dev's router config `~/dev-llm/models.ini` (same `dev-qwen4` container, llama.cpp b13326; needs b13263+). File: community GGUF `dbirks/NVIDIA-Nemotron-3.5-Decision-8B-GGUF` Q8_0 (9.03 GB, SHA256 checked) in `~/models/nemotron-decision-8b/`. The official NVFP4 build needs Blackwell for native FP4, so it is not used.
-- **GPU swap**: automatic. `--models-max 1` keeps one model in VRAM, so a decision call unloads Qwen and a Qwen call unloads the decision model. `sleep-idle-seconds = 600` frees the GPU after 10 idle min. `dust on` stops the whole container, decision model included.
-- **Limits**: attention is bidirectional, so the whole prompt must fit in one ubatch (16,384 tokens, `ctx-size`/`batch-size`/`ubatch-size` in the preset). Uses 11.7 of 12 GB VRAM when loaded. Keep requests under 16k tokens: a ~31k-token request did not fail, it ran at 100% GPU for over 5 min with no reply until `POST :8081/models/unload {"model":"nemotron-decision"}` stopped it.
-- **Measured** (warm unless noted): 0.54 s for 4 questions at 625 tokens, 3.1 s at 3.9k tokens, 7.5 s at 8.1k, 28.5 s at 15.9k. First call from an empty GPU: 4.5 s. First call while Qwen is loaded: 7.9 s, close to the SDK's 10 s default timeout, so set a 60 s timeout.
-- **Jev SDKs**: both TypeSafe SDKs work unchanged against it. Python `typesafe-sdk` 0.7.6: `TypeSafeClient(base_url="http://dev.tailnet.ts.net:8081", api_key="local", compression=False, timeout=60)`. JS `@typesafe-ai/sdk`: `new TypeSafeClient({ baseURL: "http://dev.tailnet.ts.net:8081", apiKey: "local", compression: false, timeout: 60000 })`, then `systemOne({ model: "nemotron-decision", state, questions })`.
-- **Mac copy (always on, Mac-only)**: LaunchAgent `local.nemotron-decision` runs llama.cpp b13401 (official `macos-arm64` release build in `~/.local/share/nemotron-decision/bin/`; Homebrew's v1.1.1 predates b13263 and lacks the model) on `http://127.0.0.1:8082/v1/systemone` with the same Q8_0 file and flags as Dev, `--sleep-idle-seconds 600`. Log: `~/Library/Logs/nemotron-decision.log`. Measured on M5 Pro 48 GB: 1.0 s cold, 0.79 s warm at 625 tokens, 20.6 s at 15.9k tokens, 11.1 GB RAM when loaded. Answers match Dev to the 4th decimal.
-
-## Dust 3D (personal use, on demand)
-
-- **Dust on Dev** (Sandflow 3D-as-code, CC BY-NC weights): ComfyUI in `~/comfyui` (venv, torch cu130) + `custom_nodes/comfyui_dust`, model `dust-research-v1-9b_w4a8_gptq.safetensors`. systemd `comfyui-dust.service` (not enabled) serves `http://dev.tailnet.ts.net:8188` on Dev's Tailscale IP. `DUST_EXEC_SANDBOX=require` runs generated code in bubblewrap (no network, read-only system).
-- **GPU swap**: `dust on` stops `dev-qwen4` and starts ComfyUI; `dust off` reverses it. `dust gen "text"` or `dust gen --image photo.png` posts the matching template (pick the w4a8 file in Load CLIP when using the UI templates); GLBs land in `~/comfyui/output/3d/`. Measured: 71 tok/s, about 25 s per object once warm.
-- **Mac backup (off until started)**: `dust on|off|gen` runs ComfyUI on `127.0.0.1:8188` with the 9B bf16 file with `--gpu-only` (without it ComfyUI keeps Dust on the CPU at 1.5 tok/s). Measured: 5 tok/s on MPS, about 4.6 min per object. Generated code runs without bubblewrap on macOS.
-- **From any MCP client**: the Burrow MCP tool `make_3d_model {prompt, target?}` writes the prompt to `~/cloud/dust/<id>/prompt.txt` and starts `dust-job.sh <id> dev|mac` in its own `systemd-run --user` unit. The job pipes the prompt over ssh stdin to `dust job DIR`, which turns Dust on if needed, runs `dust-gen --out DIR -`, and arms `dust-idle-off.timer` (10 min, the next job cancels it) so `dev-qwen4` gets the GPU back. The tool waits up to 40 s, then returns a job id for `get_3d_model`. The result is `https://<minidev>:3040/dust/<id>/model.glb` plus the Sand3D program. Measured: 26 s from a cold Dust start.
-- **Guardrails**: with Dev `:2222` closed the tool refuses and tells the agent to ask you about the Mac; `target: "mac"` runs only on that yes, and stops Dust on the Mac again if it was off. Job folders older than 7 days are deleted.
-- **Source**: `scripts/dev/` (`dust`, `dust-gen`, `comfyui-dust.service`) and `scripts/minidev/dust-job.sh`, `scripts/mac/dust` (uses `scripts/dev/dust-gen`, copied to `~/.local/bin`).
+- **Model file**: set `LLM_MODEL_DIR`, `LLM_MODEL_FILE`, and `LLM_MODEL_ALIAS` in `.env`. No model is bundled.
 
 ## Control Center UI (Tandem)
 
@@ -126,8 +105,8 @@
 ## Burrow MCP (`burrow-mcp`)
 
 - **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
-- **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`. `GET /dust/<uuid>/model.glb` is the only route besides `/health` without a token: the random job id is the key, and requests that carry `Cf-Connecting-Ip` (the public Cloudflare hostname) get 404, so it works on the tailnet only.
-- **Allowlisted tools (12)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`), `make_3d_model` and `get_3d_model` (Dust, see Dust 3D).
+- **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`. `/health` is the only route without a token.
+- **Allowlisted tools (10)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
 - **Client config**:
   ```json
   {
@@ -145,7 +124,7 @@
 ## burrow-ci (self-hosted GitHub Actions for every repo)
 
 - **Use it**: any workflow job with `runs-on: [self-hosted, burrow]`, in any public or private repo of the owner. No per-repo setup: the `burrow-ci` GitHub App is installed on all repositories, so a new repo works on its first push. Self-hosted jobs use no GitHub Actions minutes.
-- **Flow**: GitHub sends `workflow_job` webhooks to `https://hooks.<domain>/webhook` (cloudflared -> `127.0.0.1:3044`, `X-Hub-Signature-256` HMAC checked). For a queued job whose labels are all in `self-hosted, Linux, X64, burrow`, the dispatcher asks GitHub for a one-time JIT runner config for that repo (`POST /repos/{repo}/actions/runners/generate-jitconfig`) and starts one `docker run --rm` container that runs one `burrow` job of that repo (GitHub picks which one, not always the job that triggered it) and is deleted after it. A sweep every 10 min picks up jobs whose webhook was missed. Max 2 jobs at once (`BURROW_CI_MAX_JOBS`); later jobs wait in order.
+- **Flow**: GitHub sends `workflow_job` webhooks to `https://hooks.<domain>/webhook` (cloudflared -> `127.0.0.1:3044`, `X-Hub-Signature-256` HMAC checked). For a queued job whose labels are all in `self-hosted, Linux, X64, burrow`, the dispatcher asks GitHub for a one-time JIT runner config for that repo (`POST /repos/{repo}/actions/runners/generate-jitconfig`) and starts one `docker run --rm` container that runs one `burrow` job of that repo (GitHub picks which one, not always the job that triggered it) and is deleted after it. A sweep every 10 min picks up jobs whose webhook was missed. Max 2 jobs at once (`BURROW_CI_MAX_JOBS`); later jobs wait in order. A runner with no job is stopped after 15 min (60 min while its repo still has a queued job), only when GitHub answers that it is not busy; with no clear answer it stays until the 6 h cap. Runner ids and states survive a dispatcher restart. A replayed webhook body is dropped (last 1000, in memory).
 - **Job container jail**: user `runner` (uid 1001, no sudo), hostname `runner`, runner name `burrow-<random>`, all capabilities dropped, `no-new-privileges`, 4096 pids, 3g RAM without swap, 6 CPUs, no Docker socket, no host mounts. Network `burrow-ci` (bridge `burrow-ci0`, no inter-container traffic, IPv4 only, DNS 1.1.1.1, no host search domains). `burrow-ci-firewall.service` (root, reapplied on every Docker start) rejects everything from `burrow-ci0` to this host (INPUT) and to private, Tailscale/CGNAT `100.64.0.0/10`, link-local/metadata, loopback, multicast and reserved ranges (DOCKER-USER). Public internet only.
 - **Fail closed**: before jobs start (and every 10 min), a probe container on the same network must fail to reach a canary port on every host IPv4 and real service ports of other containers, and must reach `1.1.1.1:443`. Otherwise no job starts (`burrow-ci status` shows the leak).
 - **Public repos**: the dispatcher sets and re-checks the fork PR policy `all_external_contributors` (`PUT /repos/{repo}/actions/permissions/fork-pr-contributor-approval`) on every public repo, on install, repo creation and visibility change, every 6 h, and before each public-repo job. Outside contributors' fork PRs wait for the owner's approval.
@@ -178,7 +157,7 @@
 - `burrow-mcp.service` (user unit, `Linger=yes`): Burrow MCP server on `127.0.0.1:3041` (`MemoryMax=128M`).
 - `x-mcp.service` (user unit): X MCP server on `127.0.0.1:3043` (`MemoryMax=128M`, `UMask=0077`).
 - `burrow-ci.service` (user unit): CI dispatcher on `127.0.0.1:3044` (`MemoryMax=256M`, `UMask=0077`); `burrow-ci-build.timer` (user) rebuilds the runner image Saturdays 03:30; `burrow-ci-firewall.service` (system, `PartOf=docker.service`) jails the job network.
-- `openbot.service` (system, 3G cap; see table above) plus non-Burrow user units `capy-dock.service` and `t3code.service` (`:3773`).
+- Non-Burrow user units `capy-dock.service` and `t3code.service` (`:3773`).
 - `home-cloud-cleanup.timer`: Sundays at `04:00`, prunes unused Docker images and build cache older than 7 days (never touches volumes or running containers).
 - `home-cloud-health.timer`: Every 15 minutes, checks Windows `/mnt/c` usage (>=85%) and `cloudflared-minidev` status (in Performance Mode only the tunnel check is skipped; the disk check still runs), sending rate-limited `ntfy` alerts (max once per 12 h) and optional `HEALTHCHECKS_PING_URL` heartbeat.
 
@@ -192,6 +171,57 @@
 
 ## Backups, Disk Hygiene & Multi-Agent Config Sync
 
-- **Manual restic backups (`backup-minidev`)**: Checks Dev `:2222` guardrail first (exits 2 if off or Performance Mode), dumps `home-postgres` and `coolify-db` into `~/cloud/backups/`, and pushes AES-256 encrypted snapshots over SFTP (`dev-d`) to Dev `/mnt/d/restic-minidev` (retains 14 daily + 4 weekly; excludes logs, `node_modules`, and `.next`).
+- **Automatic restic backups (MiniDev -> Dev `D:`)**: `minidev-backup.timer` (systemd user unit) checks hourly and makes one successful backup a day, from 03:00. With Dev `:2222` closed or MiniDev in Performance Mode it skips and tries again the next hour. `backup-minidev` still starts a run by hand. A lock stops overlapping runs, and the run uses the lowest CPU and IO priority.
+  - **Contents**: `~/cloud`, Coolify `.env`, SSH keys and backups, `pg_dumpall` of `home-postgres` and `coolify-db`, a `mysqldump` of Cap's database, and Cap's MinIO volume `cap_cap-minio-data`. Cap stays up. Excludes logs, `node_modules`, `.next`, and `.minio.sys/tmp`.
+  - **Limit**: MinIO files are copied live, after the database dump. An upload replaced or deleted during the copy can be incomplete in that one snapshot.
+  - **Retention**: 14 daily + 4 weekly snapshots, AES-256 encrypted, over SFTP (`dev-d`) to `/mnt/d/restic-minidev`.
+  - **Status**: the last line of `~/cloud/logs/backup.log` is the last real result (`backup OK`, or `backup FAILED ... last OK: <time>`), and `~/cloud/state/backup-last-ok` holds the time of the last success. Timer skips are only in `journalctl --user -u minidev-backup`.
+  - **Install** (needs `Linger=yes` and passwordless `sudo`): copy `backup-minidev.sh` to `~/cloud/scripts/` and `minidev-backup.{service,timer}` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now minidev-backup.timer`.
+  - **Test**: `scripts/minidev/test/backup.sh` runs the script, the timer and the restore below in a throwaway container (needs Docker with `--privileged`).
+
 - **Disk hygiene (`ext4.vhdx` compaction)**: Deleting files inside WSL2 does not shrink `ext4.vhdx` on Windows `C:`. After pruning large caches (for example, Rust `target/` dirs across `~/.capy` and `~/.t3` worktrees), run `sudo fstrim -v /`, stop Docker cleanly, run `wsl --shutdown`, and compact `ext4.vhdx` with Windows `diskpart` (`attach vdisk readonly` -> `compact vdisk` -> `detach vdisk`). Stale WSL2 `swap.vhdx` folders and `wsl-crashes` dumps also accumulate in `C:\Users\<user>\AppData\Local\Temp\`.
 - **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every hour and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
+
+### Restore from backup
+
+Run on MiniDev. On a rebuilt MiniDev, first restore the SSH `dev-d` entry, and take `RESTIC_PASSWORD` from the MacBook copy (`~/.config/home-cloud/restic-password.txt`).
+
+1. Stop the timer, so a half restored state is not backed up: `systemctl --user stop minidev-backup.timer`.
+2. Restore a snapshot to a staging folder. It contains secrets, so delete it when you finish.
+
+   ```bash
+   set -a; . ~/cloud/.env; set +a   # rebuilt machine: set RESTIC_PASSWORD by hand
+   r() { sudo restic -r sftp:dev-d:/mnt/d/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -o BatchMode=yes dev-d -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
+   r snapshots
+   R=/var/tmp/restore
+   r restore latest --target $R   # or a snapshot ID
+   ```
+
+3. Copy back only what you lost. Files sit under `$R` at their original path.
+
+   ```bash
+   sudo rsync -a $R$HOME/cloud/ ~/cloud/              # compose files, .env files, dumps
+   sudo rsync -a $R/data/coolify/ /data/coolify/      # Coolify .env (APP_KEY), SSH keys, backups
+   ```
+
+4. Cap (down until the last command). This replaces the current database and uploads.
+
+   ```bash
+   cd ~/cloud/cap
+   docker compose stop
+   docker compose create        # makes the volumes on a rebuilt machine
+   sudo rsync -a --delete $R/var/lib/docker/volumes/cap_cap-minio-data/_data/ "$(docker volume inspect -f '{{.Mountpoint}}' cap_cap-minio-data)/"
+   docker compose start mysql
+   until docker exec cap-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin -uroot -h127.0.0.1 ping'; do sleep 2; done
+   sudo cat $R$HOME/cloud/backups/cap-mysql.sql | docker exec -i cap-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot'
+   docker compose up -d
+   ```
+
+5. Postgres: load a dump into an **empty** server (new volume). The message `role "postgres" already exists` is normal.
+
+   ```bash
+   sudo cat $R$HOME/cloud/backups/home-postgres.sql | docker exec -i home-postgres psql -U postgres
+   sudo cat $R$HOME/cloud/backups/coolify-db.sql | docker exec -i coolify-db psql -U coolify -d postgres   # DB_USERNAME from Coolify .env
+   ```
+
+6. Check Cap plays a recording, then `sudo rm -rf $R` and `systemctl --user start minidev-backup.timer`.

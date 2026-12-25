@@ -19,6 +19,8 @@ fi
 PS1="C:\\Users\\${DEV_WIN_USER}\\burrow-lights.ps1"
 out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 dev-win \
   "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PS1 $1" 2>&1 | tr -d '\r' | grep -v '^#< CLIXML\|^<Objs') || { echo "$out" >&2; exit 1; }
+# An older burrow-lights.ps1 on Dev exits 0 after a failure, so its error lines count too.
+! grep -q '^OpenRGB error\|^OpenRGB missing\|^Kraken LCD error' <<<"$out" || { echo "$out" >&2; exit 1; }
 echo "$out"
 mkdir -p "$STATE"
 echo "$1" > "$STATE/lights-dev"

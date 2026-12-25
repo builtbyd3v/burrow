@@ -82,6 +82,10 @@ export class App {
     });
   }
 
+  runner(installationId: number, repo: string, runnerId: number) {
+    return this.as<{ busy?: boolean }>(installationId, "GET", `/repos/${repo}/actions/runners/${runnerId}`);
+  }
+
   deleteRunner(installationId: number, repo: string, runnerId: number) {
     return this.as(installationId, "DELETE", `/repos/${repo}/actions/runners/${runnerId}`);
   }

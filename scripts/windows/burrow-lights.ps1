@@ -3,7 +3,7 @@
 # Covers every OpenRGB controller via the OpenRGB service (127.0.0.1:6742) and the NZXT Kraken Elite
 # (VID_1E71&PID_300C) LCD backlight over Win32 HID (same report format as liquidctl kraken3.py).
 # Saves the pre-off Kraken LCD brightness to C:\ProgramData\Burrow\kraken-brightness.txt and preserves orientation.
-# Never fails the caller: problems are logged to C:\ProgramData\Burrow\lights.log and it exits 0.
+# Problems are logged to C:\ProgramData\Burrow\lights.log. Both parts are always tried; exits 1 if either failed.
 # Copy with: scp burrow-lights.ps1 dev-win:burrow-lights.ps1
 param(
   [Parameter(Mandatory)][ValidateSet('off', 'on')][string]$State,
@@ -16,6 +16,7 @@ $savedFile = "$dir\kraken-brightness.txt"
 $openRgb = 'C:\Program Files\OpenRGB\OpenRGB.exe'
 $openRgbCfg = 'C:\Users\Dev\AppData\Roaming\OpenRGB'
 $profilePath = "$openRgbCfg\$Profile.orp"
+$failed = $false
 
 function Write-Log($m) {
   New-Item -ItemType Directory -Force $dir | Out-Null
@@ -27,20 +28,24 @@ function Write-Log($m) {
 try {
   if (-not (Test-Path $openRgb)) {
     Write-Log "OpenRGB missing at $openRgb"
+    $failed = $true
   } elseif ($State -eq 'off') {
     $p = Start-Process -FilePath $openRgb -ArgumentList '--client 127.0.0.1:6742 --mode direct --color 000000' -NoNewWindow -PassThru
     $null = $p.Handle
     if (-not $p.WaitForExit(15000)) { $p.Kill(); throw 'OpenRGB timed out' }
+    if ($p.ExitCode -ne 0) { throw "OpenRGB exit $($p.ExitCode)" }
     Write-Log "OpenRGB off (exit $($p.ExitCode))"
   } else {
     if (-not (Test-Path $profilePath)) { throw "profile missing: $profilePath" }
     $p = Start-Process -FilePath $openRgb -ArgumentList "--config `"$openRgbCfg`" --profile `"$Profile`"" -NoNewWindow -PassThru
     $null = $p.Handle
     if (-not $p.WaitForExit(15000)) { $p.Kill(); throw 'OpenRGB timed out' }
+    if ($p.ExitCode -ne 0) { throw "OpenRGB exit $($p.ExitCode)" }
     Write-Log "OpenRGB profile '$Profile' restored (exit $($p.ExitCode))"
   }
 } catch {
   Write-Log "OpenRGB error: $_"
+  $failed = $true
 }
 
 # 2. NZXT Kraken Elite LCD backlight (HID\VID_1E71&PID_300C&MI_01)
@@ -133,5 +138,7 @@ public static class BurrowKraken {
   }
 } catch {
   Write-Log "Kraken LCD error: $_"
+  $failed = $true
 }
+if ($failed) { exit 1 }
 exit 0
