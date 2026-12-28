@@ -167,7 +167,7 @@ def find_channels(strict: bool = True) -> list[dict]:
 
 
 def pct_to_raw(pct: float) -> int:
-    return max(0, min(255, round(pct * 255 / 100)))
+    return max(0, min(255, int(pct * 255 / 100 + 0.5)))
 
 
 def raw_to_pct(raw: int) -> float:
@@ -217,6 +217,7 @@ def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list
     for channel, pct in hub:
         if channel["pwm"] != "pwm3":
             write_pwm(channel["path"], pct_to_raw(pct))
+            time.sleep(0.2)
     if hub:
         time.sleep(HUB_PAUSE)
         for channel, pct in hub:
@@ -227,7 +228,8 @@ def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list
             if channel["pwm"] == "pwm3":
                 write_pwm(channel["path"], pct_to_raw(pct))
     # The fan hub reports its duty in a status report about once a second, so a
-    # readback right after the write can still show the previous value.
+    # readback right after the write can still show the previous value. It also
+    # reports whole percent, so the driver's scale back to 0-255 can differ by 1.
     deadline = time.monotonic() + 5.0
     while True:
         states = []
@@ -235,7 +237,7 @@ def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list
         for channel, pct in targets:
             want = pct_to_raw(pct)
             got = read_pwm(channel["path"])
-            if got != want:
+            if abs(got - want) > 1:
                 mismatch = f"readback {channel['path']} is {got}, wanted {want}"
             states.append({"device": channel["device"], "pwm": channel["pwm"], "role": channel["role"],
                            "pct": round(pct, 1), "raw": got})
@@ -256,6 +258,7 @@ def fail_safe() -> tuple[bool, str | None]:
         return False, "no NZXT fan channels found"
     try:
         apply_targets(channels, 100.0, 100.0)
+        time.sleep(0.5)
         return True, None
     except WriteError as error:
         return False, str(error)
