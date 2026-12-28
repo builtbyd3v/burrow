@@ -467,7 +467,10 @@ def status() -> dict:
         target = saved.get("targetPct")
     pump_pct = None
     fan_pct = None
-    if channels:
+    if pid is not None and saved.get("pumpPct") is not None:
+        pump_pct = saved.get("pumpPct")
+        fan_pct = saved.get("fanPct")
+    elif channels:
         pumps = [c["pct"] for c in channels if c["role"] == "pump"]
         fans = [c["pct"] for c in channels if c["role"] == "fan"]
         pump_pct = max(pumps) if pumps else None
