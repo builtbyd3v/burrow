@@ -12,5 +12,6 @@ export const POST = withAuth(async (req: Request) => {
   const action = body?.action;
   if (!oneOf(action, ["wake", "performance", "work"] as const)) return bad("action must be wake, performance or work");
   const [file, args] = ACTIONS[action];
-  return json(await run(file, [...args], 180_000));
+  // The modes only start the restart; /api/dev-state follows it.
+  return json(await run(file, [...args], 60_000));
 });

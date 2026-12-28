@@ -126,7 +126,6 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
 
  // ---- State lookups ----
  const miniState=s=>s.data?.minidevMode?.state??null
- const devState=s=>s.data?.dev?.state??null
  function gate(s){
   if(typeof navigator!=='undefined'&&navigator.onLine===false)return 'This device is offline. Changes unlock when it reconnects.'
   if(!s.data)return 'MiniDev status is unavailable. Changes unlock when it is back.'
@@ -134,7 +133,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   return ''
  }
  const why=s=>s.data&&miniState(s)==='performance'?'Paused':'Offline'
- const ready=s=>!gate(s)&&devState(s)==='work'
+ const ready=s=>!gate(s)
  const containers=s=>Array.isArray(s.data?.containers)?s.data.containers.filter(c=>c&&NAME.test(str(c.name))):[]
  const apps=s=>Array.isArray(s.data?.coolify?.apps)?s.data.coolify.apps.filter(a=>a&&UUID.test(str(a.uuid))):[]
  const findBox=(s,n)=>containers(s).find(c=>c.name===n)
@@ -167,7 +166,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const list=containers(s),shown=u.all?list:KEY.map(n=>list.find(c=>c.name===n)).filter(Boolean)
   const busy=u.busy.get('backup'),hb=held('backup'),log=Array.isArray(s.data?.backupLog)?s.data.backupLog.filter(x=>typeof x==='string'):[]
   const backupSummary=formatBackupStatus(log)
-  const backupSub=busy||(u.notes.get('backup')?.ok?u.notes.get('backup').text:'')||(backupSummary||(ready(s)?'Restic snapshot':'Both computers need Work mode'))
+  const backupSub=busy||(u.notes.get('backup')?.ok?u.notes.get('backup').text:'')||(backupSummary||'Restic snapshot')
   const running=list.filter(c=>c.state==='running').length
   const empty=!s.data?'Waiting for MiniDev status.':miniState(s)==='performance'?'Containers are paused in Performance Mode.':'No containers found.'
   return title('Services',b('refresh',u.busy.has('refresh')?'Refreshing…':'Refresh','replay','quiet',off(u.busy.has('refresh'))))+gated

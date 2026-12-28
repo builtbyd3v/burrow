@@ -10,7 +10,7 @@ usage() { echo "Usage: private-mode.sh <dev|minidev> <on|off|status>"; }
 case "${1:-}" in dev) BRIDGE=dev-win ;; minidev) BRIDGE=minidev-win ;; -h|--help) usage; exit 0 ;; *) usage >&2; exit 1 ;; esac
 case "${2:-}" in on|off|status) ;; *) usage >&2; exit 1 ;; esac
 if [ "$1" = dev ] && ! nc -z -w 2 "$DEV_HOST" 22 >/dev/null 2>&1; then
-  echo "Dev Windows SSH :22 unreachable (Dev off?). Wake Dev first." >&2; exit 2
+  echo "Dev Windows SSH :22 unreachable: Dev is off or in T3OS (Work). Switch it to Performance first." >&2; exit 2
 fi
 out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$BRIDGE" \
   "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File burrow-private.ps1 $2" 2>&1 | tr -d '\r' | grep -v '^#< CLIXML\|^<Objs') || { echo "$out" >&2; exit 1; }

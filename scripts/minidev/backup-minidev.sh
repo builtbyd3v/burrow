@@ -31,7 +31,7 @@ if [ $AUTO = 1 ] && [ -f "$STATE" ]; then
 fi
 
 [ ! -f /tmp/burrow-performance-mode ] || skip "MiniDev is in Performance Mode; skipping backup"
-nc -z -w 2 "$DEV_HOST" 2222 2>/dev/null || skip "Dev is offline or in Performance Mode (:2222 closed); skipping backup"
+nc -z -w 2 "$DEV_HOST" 2222 2>/dev/null || skip "the backup target on Dev (WSL2 :2222) is closed; skipping backup"
 
 if [ $DRY = 1 ]; then
   r cat config >/dev/null && echo "repo reachable: $RESTIC_REPO" || { echo "repo NOT reachable or not initialised: $RESTIC_REPO"; exit 1; }

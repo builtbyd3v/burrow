@@ -1,0 +1,9 @@
+#!/bin/bash
+# Restarts this PC into Windows one time. The next restart comes back to T3OS. --check restarts nothing.
+# Install on Dev in T3OS: sudo install -m 755 to-windows /usr/local/bin/to-windows
+set -e
+n=$(sudo efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} Windows Boot Manager.*/\1/p' | head -1)
+[ -n "$n" ] || { echo "No Windows entry found, nothing done." >&2; exit 1; }
+sudo efibootmgr -q -n "$n"
+if [ "${1:-}" = --check ]; then sudo efibootmgr | grep BootNext; sudo efibootmgr -q -N; echo "check only, nothing restarts"; exit; fi
+echo "Restarting into Windows."; sudo systemctl reboot

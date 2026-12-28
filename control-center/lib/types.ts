@@ -37,6 +37,8 @@ export type HostMetrics = {
   cloudflaredActive: boolean;
   tailscaleCertExpiry: string | null;
   screen?: ScreenState | null;
+  // Dev only: agents, builds, file copies and games that a mode switch would end.
+  running?: string[];
 };
 
 export type MiniDevState = "work" | "performance";
@@ -48,8 +50,16 @@ export type MiniDevStatus = {
   apollo: boolean;
   checkedAt: string;
 };
-export type DevState = "offline" | "performance" | "work";
-export type DevStatus = { state: DevState; checkedAt: string };
+// performance = Windows answers, work = T3OS answers. The switch fields explain a restart that dev-mode.sh started.
+export type DevState = "offline" | "restarting" | "performance" | "work";
+export type DevStatus = {
+  state: DevState;
+  os: "windows" | "t3os" | null;
+  switchTo: "performance" | "work" | null;
+  switchSec: number | null;
+  switchFailed: boolean;
+  checkedAt: string;
+};
 export type ApolloState = "streaming" | "running" | "stopped" | "offline";
 
 export type Container = {

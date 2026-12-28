@@ -11,7 +11,7 @@ CLOUD="${BURROW_CLOUD_DIR:-$HOME/cloud}"
 usage() { echo "Usage: dev-apollo.sh <start|stop|status> | status minidev | launch|end <dev|minidev> | pin <dev|minidev> <PIN> <name>"; }
 up() { nc -z -w "${3:-2}" "$1" "$2" >/dev/null 2>&1; }
 svc() { ssh -o BatchMode=yes -o ConnectTimeout=5 dev-win "powershell -NoProfile -NonInteractive -Command $1-Service -Name ApolloService -ErrorAction Stop ${2:-}" | tr -d '\r'; }
-need_dev() { up "$H" 22 || { echo "Dev Windows SSH :22 unreachable (Dev off?). Wake Dev first." >&2; exit 2; }; }
+need_dev() { up "$H" 22 || { echo "Dev Windows SSH :22 unreachable: Dev is off or in T3OS (Work). Switch it to Performance first." >&2; exit 2; }; }
 # Waits until a real 15 s deadline (each probe can itself take 1 s) for :47989 to reach the wanted state (0 = open, 1 = closed).
 # api <ip> <GET|POST> <path> [json]: prints the body, fails on non-2xx. Logs in on 401 (status: at most every 10 min).
 api() {

@@ -1,7 +1,7 @@
 # Burrow Roadmap & Shipped Milestones
 
 ## TL;DR
-- **Milestone 1 (On-demand Dev + Performance Mode)**: shipped and verified. Initially zero-idle at boot; since 2026-12-09 `T3Code-WSL-Autostart` has an `At startup` trigger so Dev boots into Work Mode while `ApolloService` stays `Manual`. Performance Mode stops both and runs `wsl --shutdown`.
+- **Milestone 1 (On-demand Dev + Performance Mode)**: shipped and verified. Initially zero-idle at boot; since 2026-12-09 `T3Code-WSL-Autostart` has an `At startup` trigger so Dev boots into Work Mode while `ApolloService` stays `Manual`. Performance Mode stopped both. Replaced 2026-12-28: Work is T3OS, Performance is Windows without WSL ([Dev Modes](services.md#dev-modes-performance--windows-work--t3os)).
 - **Milestone 2 (Native Retina fullscreen streaming + `Burrow.app` + Web Stream)**: shipped and verified live (`HEVC RExt 4:4:4`, 120 Hz, ~3.3 ms VideoToolbox decode, 0% drops). Old unauthenticated Moonlight Web (`:3032`) was removed and later replaced by password-protected `moonlight-web-stream:v3.0.2` on Tailscale Serve `:3050` for Tandem/iOS. Native Swift `Burrow.app` v1.2 handles Control Center window, menu bar actions, `burrow://` links, emergency plug cut, and offline/502 retry backoff.
 - **Milestone 3 (Repo-to-runtime deploy + CI)**: shipped. `deploy-control-center.sh` builds in the repo first before syncing live; GitHub Actions CI (`ci.yml`) and `.githooks/pre-commit` run typecheck, lint, tests, build, `bash -n`, and `react-doctor`.
 - **Milestone 4 (Private GitHub quick-deploy + full app management)**: shipped. Coolify GitHub App, `deploy-repo` CLI, Control Center Deploy tab (searchable repo picker, Railpack default, write-only `.env` vars, fail-closed log secret masking, edit settings, delete env vars/apps).
@@ -13,9 +13,9 @@
 
 ## Milestone 1: Zero-Idle Dev (done)
 
-1. Dev initially booted with WSL2 off (`T3Code-WSL-Autostart` had no triggers). Since 2026-12-09 it has an `At startup` trigger so Dev boots into Work Mode; `t3-performance-mode.ps1` stops it for zero-idle gaming/performance.
+1. Dev initially booted with WSL2 off (`T3Code-WSL-Autostart` had no triggers). Since 2026-12-09 it has an `At startup` trigger so Dev boots into Work Mode; `t3-performance-mode.ps1` stopped it (both removed 2026-12-28).
 2. `Synergy Core Daemon` stays `Automatic`.
-3. `ApolloService` is `Manual`: starts on demand (`dev-apollo.sh start`, Control Center, or `stream-dev`) and stops on explicit Stop Apollo or Performance Mode (`t3-performance-mode.ps1`).
+3. `ApolloService` is `Manual`: starts on demand (`dev-apollo.sh start`, Control Center, or `stream-dev`) and stops on explicit Stop Apollo.
 4. Verified: `ApolloService` `DEMAND_START`, stopped at rest; start opens `:47989` in ~4 s; stop closes it with zero residual `sunshine*.exe` processes.
 
 ## Milestone 2: Native Fullscreen Streaming & `Burrow.app` (done)

@@ -72,6 +72,25 @@ func spawn(_ path: String, _ args: [String], done: ((Int32) -> Void)? = nil) {
     do { try p.run() } catch { done?(-1) }
 }
 
+/// Runs one fixed script on MiniDev and hands back its exit code and what it said.
+func sshMiniDev(_ command: [String], done: @escaping (Int32, String) -> Void) {
+    let p = Process(), pipe = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+    p.arguments = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "minidev-docker"] + command
+    p.standardOutput = pipe
+    p.standardError = pipe
+    DispatchQueue.global().async {
+        var said = ""
+        do {
+            try p.run()
+            said = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            p.waitUntilExit()
+        } catch { DispatchQueue.main.async { done(-1, "") }; return }
+        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        DispatchQueue.main.async { done(p.terminationStatus, text) }
+    }
+}
+
 func notify(_ text: String) {
     // Text travels as argv, never as AppleScript source.
     spawn("/usr/bin/osascript", ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Burrow\"", "-e", "end run", text])
@@ -80,7 +99,7 @@ func notify(_ text: String) {
 func runBurrowStream(_ args: [String]) {
     let target = args.first ?? ""
     let streaming = target == "dev" || target == "minidev"
-    // Waking Dev and starting Apollo can take 10-25 s: say so at once, so a silent wait does not invite a second click.
+    // Starting Apollo can take 10-25 s: say so at once, so a silent wait does not invite a second click.
     if streaming { notify("Connecting to \(target == "dev" ? "Dev" : "MiniDev")... the stream opens in up to 30 s.") }
     spawn("\(home)/.local/bin/burrow-stream", args)   // burrow-stream notifies its own failures
     if streaming { bringMoonlightForward(tries: 45) }
@@ -167,8 +186,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         notify("Waking Dev...")
         spawn("\(home)/.local/bin/wake-dev", []) { notify($0 == 0 ? "Dev is up." : "Dev did not wake. See ~/Library/Logs/Burrow.log") }
     }
-    @objc func workMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "work", warning: "Work Mode ends any running game on Dev, starts WSL2, and turns hardware lighting off.") }
-    @objc func performanceMode() { switchMode(host: "Dev", script: "~/cloud/scripts/dev-mode.sh", mode: "performance", warning: "Performance Mode stops WSL2, Docker and Apollo on Dev, and restores hardware lighting.") }
+    @objc func workMode() { switchDev("work") }
+    @objc func performanceMode() { switchDev("performance") }
+    /// Dev's modes are its two systems. MiniDev knows which one answers and what runs there, so it writes the question;
+    /// the switch only starts the restart, and the Control Center follows it.
+    func switchDev(_ mode: String) {
+        let script = "~/cloud/scripts/dev-mode.sh"
+        sshMiniDev([script, mode, "--dry-run"]) { status, question in
+            guard status == 0, !question.hasPrefix("Dev already") else {
+                notify(question.isEmpty ? "MiniDev did not answer. See ~/Library/Logs/Burrow.log" : question)
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Restart Dev into \(mode == "work" ? "T3OS (Work)" : "Windows (Performance)")?"
+            alert.informativeText = question
+            alert.addButton(withTitle: "Restart")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            sshMiniDev([script, mode]) { _, answer in
+                notify(answer.isEmpty ? "No answer from MiniDev. Check Dev in the Control Center." : answer)
+            }
+        }
+    }
     @objc func devLightsOn() { setDevLights("on") }
     @objc func devLightsOff() { setDevLights("off") }
     func setDevLights(_ state: String) {
@@ -433,8 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         add("Cut MiniDev Power…", #selector(confirmPowerCut))
         m.addItem(.separator())
         add("Wake Dev", #selector(wakeDev))
-        add("Dev Work Mode", #selector(workMode))
-        add("Dev Performance Mode", #selector(performanceMode))
+        add("Dev Work Mode (T3OS)", #selector(workMode))
+        add("Dev Performance Mode (Windows)", #selector(performanceMode))
         add("Dev Lights On", #selector(devLightsOn))
         add("Dev Lights Off", #selector(devLightsOff))
         m.addItem(.separator())

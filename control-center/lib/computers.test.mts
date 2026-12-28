@@ -26,7 +26,7 @@ const source = await Promise.all(["utilities.js", "computers.js"].map((f) => rea
 type Json = Record<string, unknown>;
 const healthy = (): Json => ({
   minidevMode: { state: "work" },
-  dev: { state: "work" },
+  dev: { state: "performance", os: "windows" },
   devApollo: "running",
   minidevApollo: "running",
   devScreen: "unlocked",
@@ -41,7 +41,7 @@ const healthy = (): Json => ({
 });
 
 async function boot(burrowDevice?: string) {
-  const server = { overview: healthy() as Json | null, slow: null as Promise<unknown> | null, fail: false, posts: [] as string[] };
+  const server = { overview: healthy() as Json | null, dev: { state: "performance", os: "windows" } as Json, slow: null as Promise<unknown> | null, fail: false, posts: [] as string[] };
   const reply = (body: unknown, status = 200) => ({ status, ok: status === 200, json: async () => structuredClone(body) });
   const document = fake() as Json;
   Object.assign(document, { activeElement: null, visibilityState: "visible", querySelector: () => fake(), querySelectorAll: () => [] });
@@ -78,7 +78,7 @@ async function boot(burrowDevice?: string) {
         server.posts.push(url);
         return reply(server.fail ? { ok: false, error: "script failed" } : { ok: true });
       }
-      if (url === "/api/dev-state") return reply({ dev: { state: "work" }, screen: "unlocked" });
+      if (url === "/api/dev-state") return reply({ dev: server.dev, screen: server.dev.state === "performance" ? "unlocked" : null });
       await server.slow;
       return server.overview ? reply(server.overview) : reply({}, 500);
     },
@@ -162,6 +162,69 @@ for (const device of [undefined, "phone-browser"]) {
   server.overview = { ...healthy(), minidevPlugConfigured: false };
   await poll();
   ok(!shown(), "no plug configured");
+}
+
+// Dev: the mode is the system that answers. A switch restarts it, asks once, and never shows a mode before it answers.
+{
+  const { server, run, poll, press } = await boot();
+  const html = (code: string) => run(code) as string;
+  const show = async (dev: Json, running?: string[]) => {
+    server.dev = dev;
+    server.overview = { ...healthy(), dev, devApollo: "offline", devHost: { running } };
+    await poll();
+  };
+  const home = () => html("unit(studies[0],1)");
+  const settings = () => html("studies[0].sel=1,systemSettings(studies[0])");
+
+  // T3OS: named as such, no Windows-only control works, nothing says WSL.
+  await show({ state: "work", os: "t3os" }, ["Claude (3)", "a file copy"]);
+  eq(html("status(studies[0].hosts[1])"), "T3OS");
+  ok(/mode\/1\/0"[^>]*aria-pressed="true"/.test(home()), "Work is on");
+  ok(!/WSL|SSD C:/.test(settings() + home()), "no Windows words in T3OS");
+  const quiet = server.posts.length;
+  for (const code of ["mode/1/0", "lights/1", "private/1", "lock/1/lock", "play/1", "apollo/1"]) await press(code);
+  eq(server.posts.length, quiet, "the mode that is on and Windows-only switches send nothing");
+
+  // The question says that everything ends and names what runs. One more press sends exactly one request.
+  eq(html("switchAsk(studies[0].hosts[1],1)"), "Restarts Dev into Windows. Everything running on it ends. Running now: Claude (3), a file copy.");
+  await show({ state: "work", os: "t3os" }, []);
+  ok(html("switchAsk(studies[0].hosts[1],1)").endsWith("No agent, build or game seen."));
+  await show({ state: "work", os: "t3os" });
+  ok(html("switchAsk(studies[0].hosts[1],1)").endsWith("Could not check what runs now."));
+  await press("mode/1/1");
+  eq(server.posts.length, quiet + 1);
+  eq(server.posts.at(-1), "/api/dev/mode");
+  // T3OS still answers, so the page must not say Performance yet.
+  eq(run("studies[0].hosts[1].mode"), 0);
+
+  // Restarting: progress, no wake or power button, no mode switch.
+  await show({ state: "restarting", os: "t3os", switchTo: "performance", switchSec: 12, switchFailed: false });
+  ok(home().includes("Restarting into Windows") && home().includes("Shutting down T3OS · 0:12"), home());
+  await show({ state: "restarting", os: null, switchTo: "performance", switchSec: 80, switchFailed: false });
+  ok(settings().includes("Starting Windows · 1:20"), settings());
+  for (const view of [home(), settings()]) ok(!/data-do="(wake|mode)|data-hold="power\/1"(?![^>]*disabled)/.test(view), view);
+  const busy = server.posts.length;
+  for (const code of ["wake/1", "mode/1/0", "mode/1/1"]) await press(code);
+  eq(server.posts.length, busy);
+
+  // Windows answers: Performance, streaming possible.
+  await show({ state: "performance", os: "windows", switchTo: null, switchSec: null, switchFailed: false });
+  eq(run("studies[0].hosts[1].mode"), 1);
+  ok(!/disabled/.test(html("streamControl(studies[0],1)")), "Dev streams from Windows");
+
+  // It did not come back, or it still runs the old system: both said plainly.
+  const issues = () => html("healthIssues(studies[0]).map(x=>x.text).join()");
+  await show({ state: "offline", os: null, switchTo: "work", switchSec: 301, switchFailed: true });
+  ok(home().includes("Dev did not come back"), home());
+  ok(settings().includes("did not answer within 5 minutes of the restart into T3OS"), settings());
+  ok(home().includes("wake/1"), "Wake stays possible");
+  eq(issues(), "Dev did not come back after the switch to T3OS");
+  await show({ state: "performance", os: "windows", switchTo: "work", switchSec: 200, switchFailed: true });
+  ok(settings().includes("Dev still runs Windows"), settings());
+  eq(issues(), "The switch to T3OS did not happen");
+  await show({ state: "offline", os: null, switchTo: null, switchSec: null, switchFailed: false });
+  ok(home().includes("Dev is off or unreachable"));
+  eq(issues(), "");
 }
 
 console.log("computers tests passed");

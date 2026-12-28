@@ -30,7 +30,7 @@ async function containers(): Promise<Container[]> {
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || a.name.localeCompare(b.name));
 }
 
-// Cached by private-mode.sh and dev-lights.sh/dev-mode.sh on each switch, so the 15 s poll never opens SSH.
+// Cached by private-mode.sh, dev-lights.sh, dev-mode.sh and restart-pc.sh, so the 15 s poll never opens SSH for them.
 const privateOn = (host: string) =>
   readFile(`${CLOUD}/state/private-${host}`, "utf8").then((t) => t.trim() === "on", () => false);
 const devLightsOn = (fallback: boolean) =>
@@ -60,7 +60,7 @@ export const GET = withAuth(async () => {
   const minidevMode = miniModeRes.ok ? (parseJson(miniModeRes.output) as MiniDevStatus | null) : null;
   const devStatus = dev.ok ? (parseJson(dev.output) as DevStatus | null) : null;
   const performance = minidevMode?.state === "performance";
-  const devHostP = devStatus && devStatus.state !== "offline" ? run(`${SCRIPTS}/dev-metrics.sh`, [], 8_000) : Promise.resolve(null);
+  const devHostP = devStatus && (devStatus.state === "performance" || devStatus.state === "work") ? run(`${SCRIPTS}/dev-metrics.sh`, [devStatus.state], 8_000) : Promise.resolve(null);
 
   const [host, devHost, devApollo, minidevApollo, backup, dockerPart] = await Promise.all([
     hostP,

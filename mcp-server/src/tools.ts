@@ -68,7 +68,7 @@ export const TOOLS: Tool[] = [
   {
     name: "burrow_status",
     description:
-      "Read-only live status: MiniDev host metrics, mode (work | performance) and Apollo, Dev state (offline | performance = Windows :22 only | work = WSL2 :2222 open) and Dev Apollo, plus every Docker container on MiniDev.",
+      "Read-only live status: MiniDev host metrics, mode (work | performance) and Apollo, Dev state (performance = runs Windows | work = runs T3OS (Linux) | restarting | offline = off or unreachable; switchFailed = the last switch did not arrive) and Dev Apollo (Windows only), plus every Docker container on MiniDev.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async run(_a, d) {
       const hostP = d.exec(`${SCRIPTS}/host-metrics.sh`, [], 15_000);
@@ -95,16 +95,24 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "wake_dev",
-    description: "Send Wake-on-LAN to Dev from MiniDev. Dev boots to Windows; check burrow_status after about 90 s.",
+    description: "Send Wake-on-LAN to Dev from MiniDev. Dev normally boots T3OS (Work); check burrow_status after about 2 minutes.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     run: (_a, d) => d.exec(`${SCRIPTS}/wake-dev.sh`, [], 30_000),
   },
   {
     name: "dev_mode",
     description:
-      "Switch Dev between Performance Mode (shuts down WSL2: Docker, builds and agents on Dev stop) and Work Mode (starts WSL2). Needs Dev awake (Windows SSH :22).",
-    inputSchema: enumSchema("mode", ["performance", "work"]),
-    run: (a, d) => d.exec(`${SCRIPTS}/dev-mode.sh`, [oneOf(a, "mode", ["performance", "work"] as const)], 180_000),
+      "Restart Dev into another system: performance = Windows for games, without WSL; work = T3OS (Linux) for agents and builds. Everything running on Dev ends. " +
+      "Without confirm it only says what would end and what runs there now; confirm: true restarts it (only after the user said yes). " +
+      "Does nothing when that mode is already on. Follow the restart with burrow_status.",
+    inputSchema: enumSchema("mode", ["performance", "work"], {
+      confirm: { type: "boolean", description: "true restarts Dev. Default false only shows what would end." },
+    }),
+    run(a, d) {
+      const mode = oneOf(a, "mode", ["performance", "work"] as const);
+      if (a.confirm !== undefined && typeof a.confirm !== "boolean") throw new InputError("confirm: boolean");
+      return d.exec(`${SCRIPTS}/dev-mode.sh`, [mode, ...(a.confirm === true ? [] : ["--dry-run"])], 60_000);
+    },
   },
   {
     name: "minidev_mode",
@@ -115,7 +123,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "dev_apollo",
-    description: "Status, start or stop ApolloService (the Moonlight host) on Dev. Start/stop need Dev awake.",
+    description: "Status, start or stop ApolloService (the Moonlight host) on Dev. Start/stop need Dev in Windows (Performance).",
     inputSchema: enumSchema("action", ["status", "start", "stop"]),
     run(a, d) {
       const action = oneOf(a, "action", ["status", "start", "stop"] as const);
@@ -170,7 +178,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "backup",
-    description: "MiniDev restic backup to Dev D:. status = last backup log lines. run = start a backup in the background (needs Dev in Work Mode, :2222 open).",
+    description: "MiniDev restic backup to Dev D:. status = last backup log lines. run = start a backup in the background (needs the backup target on Dev, WSL2 :2222, open).",
     inputSchema: enumSchema("action", ["status", "run"]),
     async run(a, d) {
       const action = oneOf(a, "action", ["status", "run"] as const);
@@ -178,8 +186,8 @@ export const TOOLS: Tool[] = [
         const log = await d.readText(BACKUP_LOG).catch(() => "");
         return ok(log.trimEnd().split("\n").slice(-5).join("\n") || "No backups logged yet.");
       }
-      // Guardrail: SFTP to Dev D: needs WSL2. Performance Mode or off = :2222 closed, so refuse instead of waking anything.
-      if (!(await d.probe(DEV, 2222))) return { ok: false, exitCode: 2, output: "Dev :2222 is closed (off or Performance Mode). Switch Dev to Work Mode first." };
+      // Guardrail: SFTP to Dev D: needs WSL2 there. :2222 closed = no target, so refuse instead of waking anything.
+      if (!(await d.probe(DEV, 2222))) return { ok: false, exitCode: 2, output: "The backup target on Dev (WSL2 :2222) is closed. T3OS and Performance Mode do not open it." };
       // Own transient unit: outside this service's cgroup and MemoryMax, survives a burrow-mcp restart,
       // and a second run fails fast while the first one is still going.
       const r = await d.exec("systemd-run", ["--user", "--unit=burrow-backup", "--collect", "--quiet", `${SCRIPTS}/backup-minidev.sh`], 10_000);

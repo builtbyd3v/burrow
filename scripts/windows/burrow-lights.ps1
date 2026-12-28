@@ -1,4 +1,4 @@
-# Turn all Dev hardware lighting off (Work Mode, boot) or restore it (Performance Mode).
+# Turn all Dev hardware lighting off or restore it (at every Windows start: burrow-rgb-restore.ps1).
 #   burrow-lights.ps1 off|on [-Profile test]
 # Covers every OpenRGB controller via the OpenRGB service (127.0.0.1:6742) and the NZXT Kraken Elite
 # (VID_1E71&PID_300C) LCD backlight over Win32 HID (same report format as liquidctl kraken3.py).

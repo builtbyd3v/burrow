@@ -17,7 +17,7 @@ const deps: Deps = {
   async exec(file, args) {
     calls.push({ file, args });
     if (file === "docker" && args[0] === "ps") return { ok: true, exitCode: 0, output: "home-postgres\trunning\tUp 2 hours" };
-    if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"work","win22":true,"wsl2222":true}' };
+    if (file.endsWith("dev-status.sh")) return { ok: true, exitCode: 0, output: '{"state":"work","os":"t3os"}' };
     if (file.endsWith("minidev-mode.sh") && args[0] === "status") {
       return { ok: true, exitCode: 0, output: '{"state":"work","docker":true,"cloudflared":true,"t3code":true,"apollo":true}' };
     }
@@ -148,6 +148,7 @@ test("input validation rejects bad enums and injection attempts without running 
   const bad: [string, unknown][] = [
     ["dev_mode", { mode: "party" }],
     ["dev_mode", { mode: "performance; reboot" }],
+    ["dev_mode", { mode: "work", confirm: "yes" }],
     ["minidev_mode", { mode: "party" }],
     ["minidev_mode", { mode: "performance; reboot" }],
     ["dev_apollo", { action: "restart" }],
@@ -183,6 +184,7 @@ test("input validation rejects bad enums and injection attempts without running 
 test("valid calls run the right script with exact args", async () => {
   await tool("dev_apollo", { action: "status" });
   await tool("dev_mode", { mode: "work" });
+  await tool("dev_mode", { mode: "work", confirm: true });
   await tool("minidev_mode", { mode: "performance" });
   await tool("wake_dev", {});
   await tool("end_stream", { host: "minidev" });
@@ -194,6 +196,7 @@ test("valid calls run the right script with exact args", async () => {
   await tool("ci", { action: "enable", repo: `${OWNER}/my-app`, confirm: true });
   assert.deepEqual(calls, [
     { file: `${SCRIPTS}/dev-apollo.sh`, args: ["status"] },
+    { file: `${SCRIPTS}/dev-mode.sh`, args: ["work", "--dry-run"] },
     { file: `${SCRIPTS}/dev-mode.sh`, args: ["work"] },
     { file: `${SCRIPTS}/minidev-mode.sh`, args: ["performance"] },
     { file: `${SCRIPTS}/wake-dev.sh`, args: [] },
@@ -217,7 +220,7 @@ test("backup run refuses when Dev :2222 is closed and starts its own unit when o
   port2222 = false;
   const closed = await tool("backup", { action: "run" });
   assert.equal(closed.isError, true);
-  assert.match(closed.content[0]!.text, /Performance Mode/);
+  assert.match(closed.content[0]!.text, /backup target/);
   assert.deepEqual(calls, []);
   port2222 = true;
   assert.equal((await tool("backup", { action: "run" })).isError, false);

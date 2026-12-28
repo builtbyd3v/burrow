@@ -21,11 +21,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // moves its child into its own group, so an in-flight probe can outlive this; it then finds no PATH tools at all.
 const kids = new Set<number>();
 const TOOLS = ["bash", "sh", "sed", "head", "date", "mkdir", "mktemp", "sync", "mv", "rm", "cat", "tr", "timeout", "flock", "sleep",
-  "dirname", "grep", "setsid", "nohup", "true"];
+  "dirname", "grep", "setsid", "nohup", "true", "jq"];
 
 try {
   for (const d of ["bin", "secrets", "state", "scripts"]) mkdirSync(p(d));
-  for (const f of ["auto-login.sh", "restart-pc.sh", "shutdown-pc.sh", "dev-lights.sh"]) writeFileSync(join(scripts, f), readFileSync(join(repo, f)), { mode: 0o755 });
+  for (const f of ["auto-login.sh", "restart-pc.sh", "shutdown-pc.sh", "dev-lights.sh", "dev-status.sh"]) writeFileSync(join(scripts, f), readFileSync(join(repo, f)), { mode: 0o755 });
   const signin = readFileSync(join(repo, "boot-signin.sh"), "utf8");
   eq(signin.split('"/tmp/burrow-screen-').length, 3, "boot-signin.sh screen lock path changed: update this copy step");
   writeFileSync(join(scripts, "boot-signin.sh"), signin.replaceAll('"/tmp/burrow-screen-', `"${dir}/burrow-screen-`), { mode: 0o755 });
@@ -48,12 +48,12 @@ case $cmd in
   *"-Action unlock"*) cat > /dev/null; echo RAW-UNLOCK-OUTPUT; sleep "\${FAKE_UNLOCK_S:-0}"; [ -f '${p("unlock-broken")}' ] || echo unlocked > '${p("screen")}' ;;
   "whoami /priv") echo SeShutdownPrivilege ;;
   *burrow-lights.ps1*) [ -f '${p("lights-fail")}' ] && { cat '${p("lights-fail")}'; exit "\${FAKE_LIGHTS_RC:-0}"; }; echo "lights ok" ;;
-  shutdown*) [ -f '${p("ssh-fail")}' ] && exit 255; exit 0 ;;
+  shutdown*|*burrow-restart.ps1*) [ -f '${p("ssh-fail")}' ] && exit 255; exit 0 ;;
 esac
 `,
     { mode: 0o755 },
   );
-  writeFileSync(p("bin", "nc"), `#!/bin/sh\necho "nc $*" >> '${p("nc-log")}'\n[ -f '${p("dev-up")}' ]\n`, { mode: 0o755 });
+  writeFileSync(p("bin", "nc"), `#!/bin/sh\necho "nc $*" >> '${p("nc-log")}'\n[ -f '${p("dev-up")}' ] && echo SSH-2.0-OpenSSH_for_Windows_9.5\n`, { mode: 0o755 });
   writeFileSync(p("bin", "sudo"), `#!/bin/sh\necho "$*" >> '${p("sudo-log")}'\ncase "$*" in *stop*) [ ! -f '${p("stop-fail")}' ] ;; esac\n`, { mode: 0o755 });
   writeFileSync(p("bin", "systemctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   // Built from scratch, not from process.env: no real PATH, HOME or cloud dir can leak in.
@@ -434,7 +434,7 @@ esac
   writeFileSync(p("dev-up"), "");
   r = sh("restart-pc.sh", ["dev"]);
   eq(r.status, 0);
-  eq(read("ssh-log").trim(), "dev-win shutdown /r /t 0");
+  match(read("ssh-log").trim(), /^dev-win powershell .*-File burrow-restart\.ps1 windows$/);
   eq(read("sudo-log"), "");
 
   // Dry run sends no shutdown. Bad args rejected.
@@ -467,22 +467,22 @@ esac
     }
   }
 
-  // ---- Dev restart and shutdown: the boot task turns the lights off, so the cached state follows ----
+  // ---- Dev restart: the Windows start task turns the lights on, so the cached state follows. Shutdown leaves it. ----
   for (const script of ["restart-pc.sh", "shutdown-pc.sh"]) {
-    const on = () => writeFileSync(p("state", "lights-dev"), "on\n");
+    const off = () => writeFileSync(p("state", "lights-dev"), "off\n");
     reset();
     writeFileSync(p("dev-up"), "");
-    on();
+    off();
     eq(sh(script, ["dev", "--dry-run"]).status, 0, script);
-    eq(lights(), "on", `${script} dry run`);
+    eq(lights(), "off", `${script} dry run`);
     writeFileSync(p("ssh-fail"), "");
     eq(sh(script, ["dev"]).status, 1, script);
-    eq(lights(), "on", `${script} failed`);
+    eq(lights(), "off", `${script} failed`);
     rmSync(p("ssh-fail"));
     eq(sh(script, ["minidev"], { BURROW_RESTART_RECOVER_S: "0" }).status, 0, script);
-    eq(lights(), "on", `${script} minidev`);
+    eq(lights(), "off", `${script} minidev`);
     eq(sh(script, ["dev"]).status, 0, script);
-    eq(lights(), "off", script);
+    eq(lights(), script === "restart-pc.sh" ? "on" : "off", script);
   }
 
   console.log("power script tests passed");

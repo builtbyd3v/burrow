@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # burrow-stream: one-click native fullscreen Moonlight to MiniDev or Dev, sized to the active Mac display.
-# Never touches Dev's WSL2 (:2222) and never runs wsl.exe. Only uses mainpc-ts (Windows :22), minidev-ts, minidev-docker.
+# Dev streams only from Windows (Performance); a wake would start T3OS, so this never wakes it. Only uses mainpc-ts (Windows :22), minidev-ts, minidev-docker.
 set -euo pipefail
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"   # LaunchServices (burrow://) starts us with a minimal PATH
 
@@ -21,9 +21,9 @@ Usage: burrow-stream <minidev|dev> [--dry-run] [--width W --height H --fps F]
 
 Opens Moonlight fullscreen on the "Desktop" app, at the native pixel size and refresh rate of the
 active Mac display (Apollo's SudoVDA then creates a matching virtual display: no black bars).
-  dev       wakes Dev if needed (wake-dev), starts ApolloService on demand, then streams.
+  dev       needs Dev in Windows (Performance), starts ApolloService on demand, then streams.
             Apollo keeps running after Moonlight exits: stop it with 'burrow-stream stop-dev',
-            the Control Center, or Performance Mode.
+            or the Control Center.
   minidev   starts ApolloService on MiniDev if :47989 is closed, then streams.
   stop-dev  stops ApolloService on Dev.
   --end-on-leave  quitting the stream (Ctrl+Opt+Shift+Q) also ends the session on the PC. Default: the
@@ -105,7 +105,7 @@ if [[ $TARGET == stop-dev ]]; then
     echo "[dry-run] ssh minidev-docker '$DEV_APOLLO stop' (fallback: ssh mainpc-ts Stop-Service ApolloService -Force)"
     exit 0
   fi
-  dev_up || { echo "Dev is off: Apollo is already stopped."; exit 0; }
+  dev_up || { echo "Dev is off or in T3OS: Apollo is already stopped."; exit 0; }
   "${SSH[@]}" minidev-docker "$DEV_APOLLO stop" \
     || "${SSH[@]}" mainpc-ts "$PS Stop-Service ApolloService -Force" \
     || die "Could not stop Apollo on Dev."
@@ -134,7 +134,7 @@ CMD=("$MOONLIGHT" stream "$HOST" "$APP"
 if (( DRY )); then
   echo "[dry-run] display: $DNAME, native ${DW}x${DH} @ ${DF}Hz -> streaming ${W}x${H} @ ${F}fps, ${BITRATE} Kbps $CODEC ${YUV#--}"
   if [[ $TARGET == dev ]]; then
-    if dev_up; then echo "[dry-run] Dev Windows SSH: up"; else echo "[dry-run] Dev Windows SSH: down -> would notify and run ~/.local/bin/wake-dev"; fi
+    if dev_up; then echo "[dry-run] Dev Windows SSH: up"; else echo "[dry-run] Dev Windows SSH: down -> would stop: Dev is off or in T3OS"; fi
   fi
   if apollo_up "$HOST"; then echo "[dry-run] Apollo $HOST:47989: open"
   elif [[ $TARGET == dev ]]; then echo "[dry-run] Apollo $HOST:47989: closed -> would run 'ssh minidev-docker $DEV_APOLLO start' (fallback: ssh mainpc-ts Start-Service ApolloService), wait up to 20s"
@@ -145,8 +145,7 @@ fi
 
 if [[ $TARGET == dev ]]; then
   if ! dev_up; then
-    notify "Burrow: Waking Dev..."
-    "$HOME/.local/bin/wake-dev" || die "Dev did not wake. Check power state."
+    die "Dev is off or in T3OS. Switch it to Performance (Windows) first."
   fi
   if ! apollo_up "$HOST"; then
     notify "Burrow: Starting Dev desktop..."
