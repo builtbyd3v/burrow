@@ -11,7 +11,7 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 3041);
 const SERVE_PORT = 3040; // Tailscale Serve binds :3040 on Windows; WSL2 mirrored networking shares ports, so bind locally on 3041.
 const MAX_OUTPUT = 200_000;
-const ENV_KEYS = ["BURROW_MCP_TOKEN", "BURROW_MINIDEV_HOST", "BURROW_DEV_HOST", "BURROW_DOMAIN", "BURROW_GITHUB_OWNER"] as const;
+const ENV_KEYS = ["BURROW_MCP_TOKEN", "BURROW_MINIDEV_HOST", "BURROW_DEV_HOST", "BURROW_DEV_T3OS_HOST", "BURROW_DOMAIN", "BURROW_GITHUB_OWNER"] as const;
 
 const exec = (file: string, args: string[], timeoutMs: number) =>
   new Promise<RunResult>((resolve) => {

@@ -3,7 +3,7 @@
 ## TL;DR
 - **Core PaaS**: Coolify v4.7.13 (`:8000` Tailscale-only) + `cloudflared-minidev.service` routing `*.<domain>`, `demo.<domain>`, `mcp.<domain>` (Burrow MCP on `127.0.0.1:3041`), and `x.<domain>` (X MCP on `127.0.0.1:3043`). `*.<domain>` lands on `coolify-proxy` (Traefik v3.7) at `127.0.0.1:80`; `deploy-repo <owner/repo> <subdomain>` deploys any GitHub App repo there.
 - **Ops timers (bootstrap `scripts/minidev/batch2-setup.sh`)**: weekly Docker cleanup and 15-min health alert systemd timers.
-- **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`) and manual encrypted `restic` backups to Dev `D:`.
+- **Batch 3 (Hub + GPU + Backups on MiniDev)**: Postgres 17 + pgvector (`:5432`) and daily encrypted `restic` backups both ways between MiniDev and Dev T3OS.
 - **Removed 2026-12-21 (unused)**: LiteLLM, Ollama, n8n (and its `n8n.<domain>` route and database), Webtop (and Serve `:3021`), tiktok-unfav, Browserless, Mailpit, SearXNG, Silo S3, and the standalone Redis. Coolify keeps its own `coolify-redis`.
 - **Batch 4 (Control Center + `Burrow.app` + `burrow-mcp`)**: Next.js 16 Control Center PWA (`https://minidev.tailnet.ts.net`; signed in, `/` opens Tandem at `/tandem`), Apollo 0.4.6 on both PCs (Dev: `Manual`, on demand), native Moonlight 6.2.0 fullscreen via `burrow://stream/<host>` (Mac only), `moonlight-web-stream` v3.0.2 (`:3050` HTTPS), native Swift `/Applications/Burrow.app` 1.2 and the Burrow iPhone/iPad app 1.1, and zero-dependency `burrow-mcp` + `x-mcp`.
 - **Credentials**: All passwords, API tokens, and `NTFY_TOPIC` live exclusively in `MiniDev:~/cloud/.env` (`chmod 600`). See [.env.example](../.env.example).
@@ -117,7 +117,7 @@
 
 - **Transport**: Zero-dependency Node 24 TypeScript MCP Streamable HTTP server (stateless, JSON responses). `POST /mcp` accepts one JSON-RPC 2.0 message (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`). `GET`/`DELETE /mcp` return 405. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
 - **Security**: `Authorization: Bearer <BURROW_MCP_TOKEN>` (32+ bytes, constant-time `timingSafeEqual`; 401 otherwise). Binds `127.0.0.1:3041` (separate from Tailscale Serve `:3040` to avoid WSL2 mirrored-network port clashes at boot). Enforces browser `Origin` allowlist (403 otherwise). Reads only `BURROW_MCP_TOKEN` and non-secret `BURROW_*` host keys from `.env`. `/health` is the only route without a token.
-- **Allowlisted tools (10)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`; restarts Dev only with `confirm: true`, else says what would end), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev `:2222`).
+- **Allowlisted tools (10)**: `burrow_status`, `wake_dev`, `dev_mode` (`performance|work`; restarts Dev only with `confirm: true`, else says what would end), `minidev_mode` (`work|performance`), `dev_apollo` (`status|start|stop`), `end_stream` (`dev|minidev`), `deploy_repo` (`list|check|deploy`, owner-scoped, reserved subdomains blocked), `ci` (burrow-ci `status|jobs|logs|scan|enable`; `enable` pushes only with `confirm: true`), `containers` (`list`, `logs` capped at 200 lines with ANSI stripped), `backup` (`status`, `run` via transient `systemd-run --user` unit and gated on Dev T3OS `:22`).
 - **Client config**:
   ```json
   {
@@ -182,28 +182,28 @@
 
 ## Backups, Disk Hygiene & Multi-Agent Config Sync
 
-- **No target at the moment**: Dev's `D:` now holds T3OS, and WSL2 on Dev no longer starts, so a backup run stops with that message until a new target exists.
-- **Automatic restic backups (MiniDev -> Dev `D:`)**: `minidev-backup.timer` (systemd user unit) checks hourly and makes one successful backup a day, from 03:00. With Dev `:2222` closed or MiniDev in Performance Mode it skips and tries again the next hour. `backup-minidev` still starts a run by hand. A lock stops overlapping runs, and the run uses the lowest CPU and IO priority.
-  - **Contents**: `~/cloud`, Coolify `.env`, SSH keys and backups, `pg_dumpall` of `home-postgres` and `coolify-db`, a `mysqldump` of Cap's database, and Cap's MinIO volume `cap_cap-minio-data`. Cap stays up. Excludes logs, `node_modules`, `.next`, and `.minio.sys/tmp`.
-  - **Limit**: MinIO files are copied live, after the database dump. An upload replaced or deleted during the copy can be incomplete in that one snapshot.
-  - **Retention**: 14 daily + 4 weekly snapshots, AES-256 encrypted, over SFTP (`dev-d`) to `/mnt/d/restic-minidev`.
-  - **Status**: the last line of `~/cloud/logs/backup.log` is the last real result (`backup OK`, or `backup FAILED ... last OK: <time>`), and `~/cloud/state/backup-last-ok` holds the time of the last success. Timer skips are only in `journalctl --user -u minidev-backup`.
-  - **Install** (needs `Linger=yes` and passwordless `sudo`): copy `backup-minidev.sh` to `~/cloud/scripts/` and `minidev-backup.{service,timer}` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now minidev-backup.timer`.
-  - **Test**: `scripts/minidev/test/backup.sh` runs the script, the timer and the restore below in a throwaway container (needs Docker with `--privileged`).
+- **Daily restic backups both ways**: `minidev-backup.timer` (systemd user unit, hourly at `:15`, `Persistent=true`) starts `minidev-backup.service`, which runs `backup-minidev.sh --auto` and then `backup-dev-t3os.sh --auto`. `backup-minidev.sh` skips with exit 2 when Dev T3OS `:22` is closed, MiniDev is in Performance Mode, or its lock is held; `backup-dev-t3os.sh` skips with exit 2 when Dev is off or in Windows or its lock is held. `SuccessExitStatus=2` keeps those skips clean. `backup-minidev` on the MacBook starts the MiniDev -> Dev run by hand.
+  - **MiniDev -> Dev T3OS (`backup-minidev.sh`)**: one successful backup a day from 03:00, retried hourly until it works. `~/cloud`, Coolify `.env`, SSH keys and backups, `pg_dumpall` of `home-postgres` and `coolify-db`, a `mysqldump` of Cap's database, and Cap's MinIO volume `cap_cap-minio-data`. Cap stays up. Excludes logs, `node_modules`, `.next`, and `.minio.sys/tmp`. AES-256 encrypted over SFTP (`dev-t3os`) to `/home/dev/backups/restic-minidev` on Dev T3OS; 14 daily + 4 weekly snapshots. The run uses the lowest CPU and IO priority and stops overlapping runs with a lock. **Limit**: MinIO files are copied live, after the database dump; an upload replaced or deleted during the copy can be incomplete in that one snapshot.
+  - **Dev T3OS -> MiniDev (`backup-dev-t3os.sh`)**: MiniDev pulls one tar stream over SSH (`dev-t3os`) into `~/backups/restic-dev`, so Dev holds no key or password. Excludes caches, toolchains, worktrees, `node_modules`, build output, `~/backups`, Capy drive/artifacts, and sockets. Before the tar, each non-empty `~/.t3/userdata/**/*.sqlite` is copied cleanly to `~/.local/state/backup-sqlite` with the SQLite backup API. The snapshot starts tagged `unchecked`; only a full read sets `full` (7 daily + 4 weekly, pruned). A broken read exits 1, leaves the snapshot `unchecked`, and leaves the last-ok file unchanged. With `--auto`, skips with `not due` (exit 0) when the last good backup is under 20 hours old.
+  - **Status**: the last line of `~/cloud/logs/backup.log` is the last real MiniDev -> Dev result (`backup OK: N snapshots in ...`, or `backup FAILED ... last OK: <time>`), and `~/cloud/state/backup-last-ok` holds its last success. `~/cloud/state/backup-dev-last-ok` holds the last Dev -> MiniDev success; its output is in `journalctl --user -u minidev-backup`. Timer skips are only in the journal.
+  - **Install** (needs `Linger=yes`, passwordless `sudo`, `restic`, `jq`, `nc`, `flock`, and `RESTIC_PASSWORD` in `~/cloud/.env`): copy `backup-minidev.sh` and `backup-dev-t3os.sh` to `~/cloud/scripts/` (`chmod 755`), copy `minidev-backup.{service,timer}` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now minidev-backup.timer`. MiniDev's `~/.ssh/config` needs the `dev-t3os` alias (`BURROW_DEV_T3OS_HOST`, default `dev-t3os.tailnet.ts.net`) with key `~/.ssh/id_ed25519_backup` and `known_hosts`.
+  - **Test**: `scripts/minidev/test/backup.sh` runs `backup-minidev.sh`, the timer and the restore below in a throwaway container (needs Docker with `--privileged`), then the fake ssh/restic cases for `backup-dev-t3os.sh`. `scripts/minidev/test/backup-dev.sh` runs those fake cases alone (no Docker, no real Dev or restic).
 
 - **Disk hygiene (`ext4.vhdx` compaction)**: Deleting files inside WSL2 does not shrink `ext4.vhdx` on Windows `C:`. After pruning large caches (for example, Rust `target/` dirs across `~/.capy` and `~/.t3` worktrees), run `sudo fstrim -v /`, stop Docker cleanly, run `wsl --shutdown`, and compact `ext4.vhdx` with Windows `diskpart` (`attach vdisk readonly` -> `compact vdisk` -> `detach vdisk`). Stale WSL2 `swap.vhdx` folders and `wsl-crashes` dumps also accumulate in `C:\Users\<user>\AppData\Local\Temp\`.
 - **Config sync (`sync-pcs`)**: MacBook `launchd` job syncs agent instructions, skills, hooks, MCP configs, and CLI versions to MiniDev and Dev every hour and on file changes. Checks Dev `:2222` first so background sync never wakes Dev WSL2 during Performance Mode.
 
 ### Restore from backup
 
-Run on MiniDev. On a rebuilt MiniDev, first restore the SSH `dev-d` entry, and take `RESTIC_PASSWORD` from the MacBook copy (`~/.config/home-cloud/restic-password.txt`).
+#### MiniDev -> Dev T3OS (restore MiniDev)
+
+Run on MiniDev with Dev in Work Mode (T3OS). On a rebuilt MiniDev, first restore the `dev-t3os` SSH alias and key (`~/.ssh/id_ed25519_backup`), and take `RESTIC_PASSWORD` from the MacBook copy (`~/.config/home-cloud/restic-password.txt`).
 
 1. Stop the timer, so a half restored state is not backed up: `systemctl --user stop minidev-backup.timer`.
 2. Restore a snapshot to a staging folder. It contains secrets, so delete it when you finish.
 
    ```bash
    set -a; . ~/cloud/.env; set +a   # rebuilt machine: set RESTIC_PASSWORD by hand
-   r() { sudo restic -r sftp:dev-d:/mnt/d/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -o BatchMode=yes dev-d -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
+   r() { sudo restic -r sftp:dev-t3os:/home/dev/backups/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -i $HOME/.ssh/id_ed25519_backup -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes dev-t3os -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
    r snapshots
    R=/var/tmp/restore
    r restore latest --target $R   # or a snapshot ID
@@ -237,3 +237,35 @@ Run on MiniDev. On a rebuilt MiniDev, first restore the SSH `dev-d` entry, and t
    ```
 
 6. Check Cap plays a recording, then `sudo rm -rf $R` and `systemctl --user start minidev-backup.timer`.
+
+#### Dev T3OS -> MiniDev (restore Dev)
+
+Run on MiniDev. The snapshot is one tar stream of `home/dev`, `etc`, `usr/local`, and `root` from Dev T3OS; caches, toolchains, worktrees, `node_modules`, build output, `~/backups`, and Capy drive/artifacts are not in it.
+
+1. Extract a snapshot to a staging folder. It contains secrets, so delete it when you finish.
+
+   ```bash
+   set -a; . ~/cloud/.env; set +a
+   export RESTIC_REPOSITORY=$HOME/backups/restic-dev
+   restic snapshots
+   D=/var/tmp/restore-dev
+   mkdir -p $D
+   restic dump latest /dev-t3os.tar | tar x -C $D   # or a snapshot ID
+   ```
+
+2. Copy back only what you lost to Dev T3OS over SSH (`dev-t3os`), for example:
+
+   ```bash
+   tar -C $D -cf - home/dev | ssh dev-t3os 'tar -C / -xf -'
+   tar -C $D -cf - usr/local | ssh dev-t3os 'sudo tar -C / -xf -'
+   ```
+
+   For a full rebuild, boot T3OS, make sure `ssh dev-t3os` works, and stream the tar into `/` (this overwrites `/etc`, `/usr/local`, `/root`, and `/home/dev`; review the staging copy first):
+
+   ```bash
+   restic dump latest /dev-t3os.tar | ssh dev-t3os 'sudo tar x -C /'
+   ```
+
+3. SQLite files in `~/.t3/userdata` were copied cleanly to `~/.local/state/backup-sqlite` before the tar (file names replace `/` with `_`). If a live SQLite file was mid-write, restore the clean copy from there.
+
+4. Delete the staging folder: `sudo rm -rf $D`.

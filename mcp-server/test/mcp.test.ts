@@ -8,7 +8,8 @@ import { BACKUP_LOG, CI, OWNER, SCRIPTS, type Deps } from "../src/tools.ts";
 const TOKEN = "a".repeat(64);
 type Call = { file: string; args: string[] };
 let calls: Call[] = [];
-let port2222 = true;
+let devOpen = true;
+let probes: { host: string; port: number }[] = [];
 let files: Record<string, string> = {};
 const fileOr404 = async (p: string) => (p in files ? files[p]! : Promise.reject(new Error(`ENOENT ${p}`)));
 
@@ -26,7 +27,10 @@ const deps: Deps = {
     if (file === "docker" && args[0] === "logs") return { ok: true, exitCode: 0, output: "\x1b[32mhello\x1b[0m" };
     return { ok: true, exitCode: 0, output: "ran" };
   },
-  probe: async () => port2222,
+  probe: async (host, port) => {
+    probes.push({ host, port });
+    return devOpen;
+  },
   readText: (p) => (p === BACKUP_LOG ? Promise.resolve("line1\nline2\nbackup OK: 3 snapshots\n") : fileOr404(p)),
 };
 
@@ -36,7 +40,8 @@ before(() => new Promise<void>((r) => server.listen(0, "127.0.0.1", () => ((base
 after(() => new Promise<void>((r) => server.close(() => r())));
 beforeEach(() => {
   calls = [];
-  port2222 = true;
+  devOpen = true;
+  probes = [];
   files = {};
 });
 
@@ -216,13 +221,14 @@ test("container logs are capped at 200 lines and stripped of ANSI", async () => 
   assert.deepEqual(calls, [{ file: "docker", args: ["logs", "--tail", "200", "home-postgres"] }]);
 });
 
-test("backup run refuses when Dev :2222 is closed and starts its own unit when open", async () => {
-  port2222 = false;
+test("backup run refuses when Dev T3OS :22 is closed and starts its own unit when open", async () => {
+  devOpen = false;
   const closed = await tool("backup", { action: "run" });
   assert.equal(closed.isError, true);
   assert.match(closed.content[0]!.text, /backup target/);
   assert.deepEqual(calls, []);
-  port2222 = true;
+  assert.deepEqual(probes, [{ host: "dev-t3os.tailnet.ts.net", port: 22 }]);
+  devOpen = true;
   assert.equal((await tool("backup", { action: "run" })).isError, false);
   assert.deepEqual(calls, [{ file: "systemd-run", args: ["--user", "--unit=burrow-backup", "--collect", "--quiet", `${SCRIPTS}/backup-minidev.sh`] }]);
   assert.match((await tool("backup", { action: "status" })).content[0]!.text, /backup OK/);

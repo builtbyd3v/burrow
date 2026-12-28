@@ -1,10 +1,11 @@
 # systemd user unit (needs Linger=yes). Install steps: docs/services.md, Backups.
 [Unit]
-Description=MiniDev restic backup to Dev D: (skips when Dev :2222 is closed)
+Description=Daily restic backups: MiniDev to Dev, then Dev to MiniDev (skips when Dev is not in T3OS)
 
 [Service]
 Type=oneshot
-ExecStart=%h/cloud/scripts/backup-minidev.sh --auto
-# 2 = skipped: Dev closed, Performance Mode, or a backup already running.
+# 2 = skipped: Dev is off or in Windows, Performance Mode, or a backup already running.
 SuccessExitStatus=2
+ExecStart=%h/cloud/scripts/backup-minidev.sh --auto
+ExecStart=%h/cloud/scripts/backup-dev-t3os.sh --auto
 TimeoutStartSec=6h
