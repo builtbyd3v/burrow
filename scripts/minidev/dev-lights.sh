@@ -14,7 +14,7 @@ if [ "$1" = status ]; then
   exit 0
 fi
 if ! nc -z -w 2 "$DEV_HOST" 22 >/dev/null 2>&1; then
-  echo "Dev Windows SSH :22 unreachable (Dev off?). Wake Dev first." >&2; exit 2
+  echo "Dev Windows SSH :22 unreachable: Dev is off or in T3OS (Work). Switch it to Performance first." >&2; exit 2
 fi
 PS1="C:\\Users\\${DEV_WIN_USER}\\burrow-lights.ps1"
 out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 dev-win \

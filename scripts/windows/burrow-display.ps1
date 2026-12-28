@@ -1,4 +1,4 @@
-# Make Dev's vertical or 1440p screen the primary display. Work Mode: portrait. Performance Mode: landscape.
+# Make Dev's vertical or 1440p screen the primary display. burrow-performance-setup.ps1 sets landscape.
 #   burrow-display.ps1 portrait|landscape [-DryRun]
 # Changes nothing unless exactly two displays are active, one portrait and one landscape (Apollo's virtual display
 # or a sleeping monitor make it skip). Never fails the caller: problems are logged and it exits 0.

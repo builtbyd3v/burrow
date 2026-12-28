@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [ -f "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}" ] && . "${BURROW_CONFIG:-$HOME/.config/burrow/config.env}"
-DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
 
 usage() {
   cat <<'USAGE'
@@ -9,8 +8,8 @@ Usage: wake-dev [--dry-run] [--no-wait]
 
 Wakes the Dev PC with a Wake-on-LAN magic packet sent from MiniDev
 (via minidev-docker over Tailscale, falling back to MiniDev's LAN address),
-retrying for up to 60s while MiniDev boots, then waits up to 150s for Dev's
-Windows SSH (mainpc-ts). Never touches Dev's WSL2.
+retrying for up to 60s while MiniDev boots, then waits up to 150s until Dev
+answers. It normally starts T3OS (Work).
 
 LAN address: BURROW_MINIDEV_LAN in ~/.config/burrow/config.env, else the
 HostName of the `minidev` ssh alias.
@@ -31,6 +30,7 @@ for a in "$@"; do
 done
 
 CMD="~/cloud/scripts/wake-dev.sh"
+STATUS="~/cloud/scripts/dev-status.sh"
 SEND_FOR=60
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
 
@@ -45,7 +45,7 @@ LAN="${BURROW_MINIDEV_LAN:-$(ssh -G minidev | awk '$1=="hostname"{print $2}')}"
 if (( DRY )); then
   echo "[dry-run] ssh minidev-docker $CMD --dry-run"
   echo "[dry-run] on failure: LAN ${LAN:-none} (key alias $KEY_ALIAS), retry every 5s for up to ${SEND_FOR}s"
-  (( WAIT )) && echo "[dry-run] then poll 'ssh mainpc-ts \"echo ok\"' every 3s for up to 150s"
+  (( WAIT )) && echo "[dry-run] then poll 'ssh minidev-docker $STATUS' every 3s for up to 150s"
   exit 0
 fi
 
@@ -65,18 +65,13 @@ until "${SSH[@]}" minidev-docker "$CMD"; do
 done
 (( WAIT )) || exit 0
 
-echo "Waiting up to 150s for Dev (mainpc-ts)..."
+echo "Waiting up to 150s for Dev..."
 SECONDS=0
 while (( SECONDS < 150 )); do
-  if ssh -o BatchMode=yes -o ConnectTimeout=2 mainpc-ts "echo ok" >/dev/null 2>&1; then
-    echo "Dev is up (Windows SSH reachable)."
-    if nc -z -G 2 "$DEV_HOST" 2222 >/dev/null 2>&1; then
-      echo "WSL2 :2222 is up: Work Mode, 'docker --context dev' works."
-    else
-      echo "WSL2 :2222 is closed: Performance Mode or WSL2 not started yet. Leave it alone."
-    fi
-    exit 0
-  fi
+  case $("${SSH[@]}" minidev-docker "$STATUS" 2>/dev/null) in
+    *'"state":"work"'*) echo "Dev is up in T3OS (Work)."; exit 0 ;;
+    *'"state":"performance"'*) echo "Dev is up in Windows (Performance)."; exit 0 ;;
+  esac
   sleep 3
 done
 echo "Dev not reachable after 150s. Check BIOS WoL / power state." >&2

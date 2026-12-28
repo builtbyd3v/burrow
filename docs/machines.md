@@ -3,10 +3,10 @@
 ## TL;DR
 - **MacBook Pro**: daily driver running standalone Docker CLI (default context `minidev`), Moonlight 6.2.0, `/Applications/Burrow.app`, and `sync-pcs`.
 - **MiniDev**: always-on 24/7 server (`minidev.tailnet.ts.net`), Gigabyte B550I AORUS PRO AX, Ryzen 9 5900X, 10 GB WSL2 RAM, RTX 3060 Ti 8 GB.
-- **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM (25 GB to WSL2), RTX 4070 Ti 12 GB, 1.9 TB `D:` drive. Optionally serves an OpenAI-compatible `llama.cpp` GPU server on `:8081` in Work Mode. No model is bundled.
+- **Dev**: on-demand heavy compute and gaming desktop (`dev.tailnet.ts.net`), ASUS ROG STRIX X870-F GAMING WIFI, Ryzen 7 9800X3D (8C/16T), 32 GB RAM, RTX 4070 Ti 12 GB, two 2 TB drives: Windows on one, T3OS (Linux) on the other. All memory belongs to the system that runs.
 - **Wake-on-LAN works both ways**: `wake-dev` cold-boots Dev from MiniDev's Windows Ethernet NIC; `wake-minidev` wakes MiniDev from Dev Windows `:22` (plus a smart plug + BIOS `AC BACK = Always On` if both PCs are off).
 - **MiniDev boots unattended**: `sshd`, Tailscale, WSL2 Ubuntu 24.04 (`networkingMode=mirrored`), Docker + NVIDIA GPU passthrough, and background agent services start before Windows login.
-- **Dev boots into Work Mode**: `sshd`, `Tailscale`, `Synergy Core Daemon`, and WSL2 (boot trigger on `T3Code-WSL-Autostart`, no sign-in needed) start. `ApolloService` starts on demand. Switch to Performance Mode for zero idle.
+- **Dev boots into Work Mode (T3OS)**: it is first in the firmware order. Performance Mode is Windows, without WSL: `sshd`, `Tailscale` and `Synergy Core Daemon` start, `ApolloService` starts on demand. See [Dev Modes](services.md#dev-modes-performance--windows-work--t3os).
 
 ---
 
@@ -31,8 +31,9 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
   - `MiniDev`: `minidev` (LAN Win `:22`), `minidev-wsl`, `minidev-ts` (Tailscale Win `:22`), `minidev-ts-wsl`, `minidev-docker` (Tailscale WSL2 `:2222`, key-only).
   - `Dev`: `mainpc` (LAN Win `:22`), `mainpc-wsl`, `mainpc-ts` (Tailscale Win `:22`), `mainpc-ts-wsl`, `dev-docker` (Tailscale WSL2 `:2222`, key-only).
 - **MiniDev `~/.ssh/config` aliases**:
-  - `dev-win`: Dev Windows `:22` (dedicated key `~/.ssh/id_ed25519_backup`, safe in Performance Mode).
-  - `dev-d`: Dev WSL2 `:2222` (same key, Work Mode only, used by `restic` and `swap-stack.sh`).
+  - `dev-win`: Dev Windows `:22` (dedicated key `~/.ssh/id_ed25519_backup`), Performance Mode only.
+  - `dev-t3os`: Dev T3OS `:22` (same key), Work Mode only.
+  - `dev-d`: Dev WSL2 `:2222` (same key, used by `restic` and `swap-stack.sh`; closed since Dev has T3OS).
   - `minidev-win`: MiniDev Windows `:22` (`127.0.0.1`, same key, optional elevated bridge so `minidev-mode.sh` can stop/start `ApolloService`).
 - **Auth policy**: key-only SSH on both WSL2 `:2222` hosts; password login is disabled.
 - **SSH gotcha**: aliases that use `RemoteCommand` to enter WSL cannot accept an inline command argument. Use `ssh minidev-docker '<cmd>'` / `ssh dev-docker '<cmd>'` (direct WSL2 `sshd` on `:2222`) or heredocs.
@@ -45,13 +46,13 @@ Replace the example hostnames, IPs, and MAC addresses in `.env.example` with you
   - Sender: `scripts/minidev/wake-dev.sh` runs Windows PowerShell bound to MiniDev's physical LAN NIC and sends 102-byte magic packets to `<broadcast>:9`, `255.255.255.255:9`, and `<broadcast>:7` (avoids WSL2 mirrored-network broadcast drops). AM5 cold boot can exceed 60 s, so `wake-dev` waits up to 90 s (the Mac `wake-dev` 150 s: a measured S5 wake took 92 s to Windows SSH). The Mac `wake-dev` retries reaching MiniDev for 60 s, over Tailscale and then the LAN address (`BURROW_MINIDEV_LAN`, else the `minidev` ssh alias), so a click during MiniDev boot or a Tailscale outage still sends the packet.
 - **MiniDev (`B550I AORUS PRO AX`)**:
   - BIOS `AC BACK = Always On`, plugged into a smart plug for hard cold-boot recovery if both PCs are off.
-  - `wake-minidev` sends WoL from Dev Windows `:22` (safe in Performance Mode).
+  - `wake-minidev` sends WoL from Dev Windows `:22` (Performance Mode).
 
 ## Windows Services, Tasks & Hardware Notes
 
 - **Dev Windows services**:
-  - `sshd` (`Automatic`), `Tailscale` (`Automatic`), `Synergy Core Daemon` (`Automatic`), `ApolloService` (`Manual`, stopped at boot; started by `dev-apollo.sh start` and stopped by `dev-apollo.sh stop` or Performance Mode).
-  - Scheduled task: `T3Code-WSL-Autostart` (S4U, Highest, **At startup** trigger since 2026-12-09, kept Enabled). Also started by `t3-work-mode.ps1` (`Start-ScheduledTask`). `t3-performance-mode.ps1` stops it, stops `ApolloService`, and runs `wsl --shutdown`.
+  - `sshd` (`Automatic`), `Tailscale` (`Automatic`), `Synergy Core Daemon` (`Automatic`), `ApolloService` (`Manual`, stopped at boot; started by `dev-apollo.sh start` and stopped by `dev-apollo.sh stop`).
+  - Scheduled tasks: `T3Code-WSL-Autostart` is disabled by `burrow-performance-setup.ps1` (its WSL data stays). `BurrowCooling`, `BurrowRgbRestore` and `BurrowTrayCleanup` run at start or sign-in.
 - **MiniDev headless ergonomics**:
   - WSL2 boot order: `T3Code-WSL-Autostart` (At startup and At logon triggers) runs `C:\ProgramData\wsl-autostart.ps1` (`scripts/windows/wsl-autostart.ps1`), which waits up to 45 s for `ApolloService` to listen on `:47989` and `:48010` before starting WSL2 so mirrored networking's 4,096-port ephemeral block cannot collide with Apollo.
   - RGB off: OpenRGB + PawnIO. The OpenRGB service (LocalSystem, SDK `:6742`) owns the hardware. GPU set to `Off` and saved to the card's firmware; both Corsair Vengeance RGB Pro DIMMs set to `Color Shift` with two black colors (auto-saves to the DIMMs); board D_LED ARGB zone resized to 100 so the header gets data. The SYSTEM task `RGB Lights Off` (registered by `scripts/windows/minidev-lights-off.ps1`; its action runs `OpenRGB.exe` directly) reapplies all three through the service 1 min after boot (board Static black has no save). Set 2026-12-17.

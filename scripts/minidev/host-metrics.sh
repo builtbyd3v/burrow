@@ -17,8 +17,9 @@ crt=/mnt/c/ProgramData/Tailscale/certs/$TS.crt
 exp=$(openssl x509 -in "$crt" -noout -enddate 2>/dev/null | sed -n "s/^notAfter=//p" || true)
 [ -n "$exp" ] && exp=$(date -u -d "$exp" +%FT%TZ)
 # Windows lock state with zero SSH: LogonUI.exe runs only on the lock/logon screen. Empty = tasklist failed.
+# From /mnt/c, because a Windows program does not start from a Linux folder ("Invalid argument").
 sc=
-if tl=$(timeout 3 /mnt/c/Windows/System32/tasklist.exe /FO CSV /NH 2>/dev/null); then
+if tl=$(cd /mnt/c && timeout 3 /mnt/c/Windows/System32/tasklist.exe /FO CSV /NH 2>/dev/null); then
   sc=$(printf '%s\n' "$tl" | tr -d '\r' | awk '{n++; $0=tolower($0)} /"logonui\.exe"/{l=1} /"explorer\.exe"/{e=1} END{ if (n==0) exit; print (l ? "locked" : e ? "unlocked" : "starting") }' || true)
 fi
 jq -cn --arg sc "$sc" --argjson mt "$mt" --argjson ma "$ma" --argjson ct "$ct" --argjson cu "$cu" --argjson ca "$ca" --argjson cp "$cp" \

@@ -2,10 +2,10 @@
 
 ## TL;DR
 - **Users and actions**: MacBook, iPhone, iPad, and MCP agents operate MiniDev 24/7 over Tailscale and wake or toggle Dev only when burst compute or desktop streaming is needed. Signed in, the Control Center opens the Tandem UI at `/tandem`.
-- **Boxes**: MacBook (controller + CLI + `Burrow.app` + native Moonlight), iPhone/iPad (Burrow app: Keychain credentials + emergency MiniDev smart-plug cut), MiniDev (24/7 Windows + WSL2 Docker + Coolify + Cloudflare Tunnel + Control Center PWA + `burrow-mcp`; supports Performance Mode which stops Docker, `cloudflared`, `t3code`, and Apollo while keeping Control Center, Tailscale MCP, and SSH live), Dev (boots into WSL2 Work Mode; Apollo starts on demand; Performance Mode returns it to zero idle; RTX 4070 Ti + restic backup disk).
+- **Boxes**: MacBook (controller + CLI + `Burrow.app` + native Moonlight), iPhone/iPad (Burrow app: Keychain credentials + emergency MiniDev smart-plug cut), MiniDev (24/7 Windows + WSL2 Docker + Coolify + Cloudflare Tunnel + Control Center PWA + `burrow-mcp`; supports Performance Mode which stops Docker, `cloudflared`, `t3code`, and Apollo while keeping Control Center, Tailscale MCP, and SSH live), Dev (two systems, one at a time: T3OS for Work, Windows without WSL for Performance; RTX 4070 Ti).
 - **Data flow**: Public traffic enters Cloudflare Tunnel to MiniDev Traefik (`*.<domain>`), `demo.<domain>`, `mcp.<domain>`, `x.<domain>`, and `hooks.<domain>` (`burrow-ci` webhooks); private UI, SSH, Docker, APIs, and Moonlight streams stay strictly inside Tailscale (`100.64.0.0/10`) and home LAN.
 - **Data model and endpoints**: Stateless Next.js Control Center (`:3030` -> Tailscale `:443`) and `burrow-mcp` (`:3041` -> Tailscale `:3040` + tunnel) execute an allowlisted set of scripts in `~/cloud/scripts/` and Coolify REST calls; Tandem polls `/api/overview` every 15 s and `/api/dev-state` (Dev power + lock) every 5 s while visible, and one-time auto-login flags are small files in `~/cloud/state/`; Postgres 17 + pgvector stores app state. `x-mcp` (`:3043` -> tunnel) is a separate process for the X API with a local SQLite spend ledger.
-- **Weak spots**: Single-node MiniDev holds all 24/7 services (mitigated by manual encrypted restic backups to Dev `D:`); Dev must never receive WSL2 commands when port `:2222` is closed; the smart-plug cut skips a clean shutdown, so database writes in progress can be lost.
+- **Weak spots**: Single-node MiniDev holds all 24/7 services and has no backup target since Dev's `D:` became T3OS; a mode switch of Dev ends everything that runs there; the smart-plug cut skips a clean shutdown, so database writes in progress can be lost.
 
 ---
 
@@ -30,8 +30,8 @@ flowchart TD
         end
 
         subgraph Dev["Dev On-Demand (dev.tailnet.ts.net)"]
-            WinDev["Dev Windows: sshd :22, Synergy, Apollo :47989 (Manual, on demand), Performance/Work scripts"]
-            WSLDev["Dev WSL2 :2222 (Work Mode only): Docker + RTX 4070 Ti + D:\\restic-minidev + llama.cpp :8081"]
+            WinDev["Dev Windows: sshd :22, Synergy, Apollo :47989 (Manual, on demand). Performance Mode"]
+            T3Dev["Dev T3OS: sshd :22, T3 Code, agents and builds. Work Mode, first in the boot order"]
         end
     end
 
@@ -53,8 +53,8 @@ flowchart TD
 
     CC -->|"Allowlisted scripts"| MiniDev
     MCP -->|"Allowlisted scripts"| MiniDev
-    CC -->|"dev-win :22: WoL, mode, Apollo, restart, one-time auto-login"| WinDev
-    MiniDev -->|"restic SFTP :2222 (Work Mode)"| WSLDev
+    CC -->|"dev-win :22: switch to T3OS, Apollo, restart, one-time auto-login"| WinDev
+    CC -->|"dev-t3os :22: switch to Windows, restart, metrics"| T3Dev
 ```
 
 ---
@@ -77,6 +77,6 @@ flowchart TD
 3. **Secrets stay off git**: All runtime passwords, API tokens, and private `ntfy.sh` topic live solely in `MiniDev:~/cloud/.env` (`chmod 600`). An off-box copy of `RESTIC_PASSWORD` lives at MacBook `~/.config/home-cloud/restic-password.txt` (`chmod 600`).
 4. **Fail-closed secret handling in UI and MCP**: `burrow-mcp` loads only `BURROW_MCP_TOKEN` and non-secret host keys from `.env`, keeping database and PaaS passwords out of its process memory. Control Center's Deploy tab sends env var key names only (never values) to the browser, streams `.env` inputs over body/stdin, and refuses to render build logs if env values cannot be read for masking.
 5. **No Docker socket proxy**: `tecnativa/docker-socket-proxy` was removed because `POST=1` + `CONTAINERS=1` permitted arbitrary container creation. Control Center and `burrow-mcp` run on the host and invoke fixed scripts and `docker start|stop|restart|logs` with `execFile` (no shell).
-6. **Dev Performance Mode guardrail**: Every script and agent probes `dev:2222` before targeting Dev WSL2. Closed `:2222` means Dev is off or in Performance Mode; `wsl.exe` is never invoked remotely during Performance Mode.
-7. **Dev idle cost**: `ApolloService` is `Manual`; `T3Code-WSL-Autostart` has a boot trigger, so Dev boots into Work Mode. Control Center and scripts start Apollo with `Start-Service` over Windows SSH `:22` (elevated session, no UAC) and probe state with TCP only (`:22`, `:47989`), so Apollo checks never spawn a process on Dev. While Tandem is visible, its metrics (15 s) and lock-state (5 s) checks each run one short PowerShell over Windows SSH; a hidden or covered page sends none. Exception: an armed one-time auto-login for Dev adds one SSH boot-time check every 30 s while Dev answers on `:22`, until it fires or is turned off.
+6. **Dev's mode is what answers**: the SSH greeting tells Windows from T3OS, so no cached mode can be wrong. A switch is a restart; the page shows the restart until the wanted system answers and says so when it does not.
+7. **Dev idle cost**: `ApolloService` is `Manual`; no WSL2 starts in Windows. Control Center and scripts start Apollo with `Start-Service` over Windows SSH `:22` (elevated session, no UAC) and probe state with TCP only (`:22`, `:47989`), so Apollo checks never spawn a process on Dev. While Tandem is visible, its metrics (15 s) and lock-state (5 s) checks each run one short command over SSH (the lock state only in Windows); a hidden or covered page sends none. Exception: an armed one-time auto-login for Dev adds one SSH boot-time check every 30 s while Dev answers on `:22`, until it fires or is turned off.
 8. **X content stays out of `burrow-mcp`**: posts are untrusted text that can carry prompt injection, so `x-mcp` runs as its own process with no tools beyond X and no access to `dev_mode` or `deploy_repo`. It reads only `X_*` keys and `BURROW_DOMAIN` from `.env`; X tokens live in `~/cloud/x-mcp/tokens.json` (mode 600, rotated atomically).
