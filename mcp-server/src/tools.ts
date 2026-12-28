@@ -5,7 +5,7 @@ export const CLOUD = process.env.BURROW_CLOUD_DIR || `${process.env.HOME || "/op
 export const SCRIPTS = `${CLOUD}/scripts`;
 export const BACKUP_LOG = `${CLOUD}/logs/backup.log`;
 export const CI = `${CLOUD}/burrow-ci/bin/burrow-ci`;
-const DEV = process.env.BURROW_DEV_HOST || "dev.tailnet.ts.net";
+const DEV_T3OS = process.env.BURROW_DEV_T3OS_HOST || "dev-t3os.tailnet.ts.net";
 export const OWNER = process.env.BURROW_GITHUB_OWNER || "your-github-user";
 const ZONE = process.env.BURROW_DOMAIN || "example.com";
 // cloudflared routes these above the *.<ZONE> wildcard, so Coolify would never see them.
@@ -178,7 +178,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "backup",
-    description: "MiniDev restic backup to Dev D:. status = last backup log lines. run = start a backup in the background (needs the backup target on Dev, WSL2 :2222, open).",
+    description: "MiniDev restic backup to Dev T3OS. status = last backup log lines. run = start a backup in the background (needs the backup target on Dev, T3OS :22, open).",
     inputSchema: enumSchema("action", ["status", "run"]),
     async run(a, d) {
       const action = oneOf(a, "action", ["status", "run"] as const);
@@ -186,8 +186,8 @@ export const TOOLS: Tool[] = [
         const log = await d.readText(BACKUP_LOG).catch(() => "");
         return ok(log.trimEnd().split("\n").slice(-5).join("\n") || "No backups logged yet.");
       }
-      // Guardrail: SFTP to Dev D: needs WSL2 there. :2222 closed = no target, so refuse instead of waking anything.
-      if (!(await d.probe(DEV, 2222))) return { ok: false, exitCode: 2, output: "The backup target on Dev (WSL2 :2222) is closed. T3OS and Performance Mode do not open it." };
+      // Guardrail: SFTP to Dev T3OS needs T3OS up. :22 closed = no target, so refuse instead of waking anything.
+      if (!(await d.probe(DEV_T3OS, 22))) return { ok: false, exitCode: 2, output: "The backup target on Dev (T3OS :22) is closed. Performance Mode (Windows) does not open it." };
       // Own transient unit: outside this service's cgroup and MemoryMax, survives a burrow-mcp restart,
       // and a second run fails fast while the first one is still going.
       const r = await d.exec("systemd-run", ["--user", "--unit=burrow-backup", "--collect", "--quiet", `${SCRIPTS}/backup-minidev.sh`], 10_000);

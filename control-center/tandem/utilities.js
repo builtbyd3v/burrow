@@ -171,7 +171,7 @@ const {utilities,utilityAction,formatBackupStatus}=(()=>{
   const empty=!s.data?'Waiting for MiniDev status.':miniState(s)==='performance'?'Containers are paused in Performance Mode.':'No containers found.'
   return title('Services',b('refresh',u.busy.has('refresh')?'Refreshing…':'Refresh','replay','quiet',off(u.busy.has('refresh'))))+gated
    +`<div class="links">${SERVICES.map(([n,h])=>h&&!g?link(h,n):b('none',html(n),'out','act','disabled')).join('')}</div>`
-   +row('Backup to Dev D:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',(busy?'aria-busy="true" ':'')+off(hb||!ready(s)))+b('log','Log','line','act'))
+   +row('Backup to Dev T3OS:',html(backupSub),b('backup',busy?'Backing up…':'Back up','up','act',(busy?'aria-busy="true" ':'')+off(hb||!ready(s)))+b('log','Log','line','act'))
    +(u.notes.get('backup')?.ok===false?note('backup'):'')
    +`<div class="between"><h2>${u.all?'All':'Key'} containers</h2>${b('all',u.all?'Key only':'All containers','','quiet')}</div>`
    +(list.length?`<p class="ut-hint">${running} of ${list.length} running</p>`:'')

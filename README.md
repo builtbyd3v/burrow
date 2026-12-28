@@ -13,7 +13,7 @@ Zero open router ports. Private admin surfaces and streaming run strictly over *
 - **Native Retina 120 Hz desktop streaming + Web Stream**: Moonlight + Apollo + SudoVDA virtual displays sized to the active Mac display's native pixel resolution (`HEVC RExt 4:4:4`, 150 Mbps, V-Sync + frame pacing; measured ~3.3 ms VideoToolbox hardware decode, 0% frame drops), plus password-protected `moonlight-web-stream` v3.0.2 on Tailscale Serve `:3050` for Tandem/iOS browser streaming.
 - **Dev workstation with two systems**: Work Mode is T3OS (Linux) for agents and builds, Performance Mode is Windows for games and streaming, without WSL and with all memory. The Control Center, `Burrow.app` and `burrow-mcp` restart it from one into the other, name what runs there first, and show the system that really answers. In Windows, `ApolloService` is `Manual` (starts on demand).
 - **One-command private GitHub deploys (`deploy-repo`)**: Deploys any GitHub App repo to `https://<subdomain>.<domain>` via Coolify + Railpack, streams `.env` files over SSH stdin so secrets never land on disk or argv, and guards against overwriting another repo's subdomain.
-- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` SFTP backups.
+- **Self-hosted platform services**: Coolify v4 PaaS, Postgres 17 + `pgvector`, optional Dev CUDA 12 `llama.cpp` server, and encrypted `restic` backups both ways between MiniDev and Dev T3OS.
 - **Self-hosted GitHub Actions for every repo (`burrow-ci/`)**: A private GitHub App sends `workflow_job` webhooks (HMAC-checked) through the tunnel; for each `runs-on: [self-hosted, burrow]` job the dispatcher mints a one-time JIT runner and runs the job in a throwaway, non-root, capability-free container on a firewalled network (public internet only, no LAN, tailnet or host services), with no cache shared between jobs, fork-PR approval enforced on public repos, and a fail-closed isolation probe. Zero dependencies, no Actions minutes.
 - **CI & local guardrails**: GitHub Actions runs shell syntax (`bash -n`), typecheck, ESLint, tests, Next.js build, and `react-doctor` on PRs; `.githooks/pre-commit` enforces local checks with zero dependencies.
 
@@ -28,7 +28,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 | PaaS | Coolify v4 + Traefik v3.7 | Private GitHub App deploys with Railpack default and `is_force_https_enabled: false` |
 | Control plane | Next.js 16 PWA + `burrow-mcp` + `x-mcp` | Host-side `execFile` allowlist; no exposed Docker socket proxy |
 | Remote screens | Apollo 0.4.6 + Moonlight 6.2 + Web Stream v3.0.2 | SudoVDA virtual display (`ensure_only_display`), `burrow://` launcher, Serve `:3050` bridge |
-| Backups & alerts | `restic` over SFTP + `systemd` timers | Encrypted snapshots to Dev `D:`, weekly Docker prune, 15-min `ntfy` health checks |
+| Backups & alerts | `restic` both ways + `systemd` timers | Encrypted snapshots between MiniDev and Dev T3OS, weekly Docker prune, 15-min `ntfy` health checks |
 
 ## Documentation Map
 
@@ -50,7 +50,7 @@ See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, s
 - `x-mcp/`: Zero-dependency X API v2 MCP server with a SQLite spend guard (deployed to `~/cloud/x-mcp`, user unit `x-mcp.service`, tunnel `x.<domain>`).
 - `apps/burrow-macos/` & `apps/burrow-ios/`: Native Swift/AppKit macOS app (`Burrow.app` v1.2) and SwiftUI iPhone/iPad app (v1.1).
 - `compose/`: Docker Compose stacks for `batch3-hub`, `web-stream` (MiniDev), and `dev-llm` (optional Dev GPU `llama.cpp` server).
-- `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`auto-login.sh`, `backup-minidev.sh`, `batch2-setup.sh`, `boot-signin.sh`, `coolify-token.sh`, `deploy-control-center.sh`, `deploy-repo.sh`, `dev-apollo.sh`, `dev-lights.sh`, `dev-metrics.sh`, `dev-mode.sh`, `dev-status.sh`, `dev-t3os.sh`, `docker-weekly-cleanup.sh`, `health-alert.sh`, `host-metrics.sh`, `minidev-mode.sh`, `private-mode.sh`, `restart-pc.sh`, `shutdown-pc.sh`, `swap-stack.sh`, `wake-dev.sh`).
+- `scripts/minidev/`: Operational shell scripts deployed to `~/cloud/scripts/` (`auto-login.sh`, `backup-dev-t3os.sh`, `backup-minidev.sh`, `batch2-setup.sh`, `boot-signin.sh`, `coolify-token.sh`, `deploy-control-center.sh`, `deploy-repo.sh`, `dev-apollo.sh`, `dev-lights.sh`, `dev-metrics.sh`, `dev-mode.sh`, `dev-status.sh`, `dev-t3os.sh`, `docker-weekly-cleanup.sh`, `health-alert.sh`, `host-metrics.sh`, `minidev-mode.sh`, `private-mode.sh`, `restart-pc.sh`, `shutdown-pc.sh`, `swap-stack.sh`, `wake-dev.sh`).
 - `scripts/mac/`: MacBook CLI helpers (`backup-minidev`, `build-burrow-app`, `build-burrow-ios`, `burrow-stream`, `demo`, `deploy-repo`, `devport`, `opencode-plugin-links`, `stream-dev`, `stream-minidev`, `swap-work`, `sync-env`, `sync-pcs`, `update-cap-fork`, `wake-dev`, `wake-minidev`).
 - `scripts/windows/`: Windows PowerShell scripts (`apollo-configure.ps1`, `burrow-cooling.ps1`, `burrow-display.ps1`, `burrow-lights.ps1`, `burrow-performance-setup.ps1`, `burrow-private.ps1`, `burrow-restart.ps1`, `burrow-rgb-restore.ps1`, `burrow-signin.ps1`, `burrow-tray-cleanup.ps1`, `minidev-lights-off.ps1`, `wsl-autostart.ps1`).
 - `scripts/t3os/`: `to-windows`, the one-time restart from T3OS into Windows on Dev; `fan-mode` and `fan-mode.service`, Auto/Full/Quiet fan modes; `lights-off` and `lights-off.service`, all hardware lights off.
@@ -77,7 +77,7 @@ burrow-stream stop-dev                        # stop Dev Apollo after streaming
 deploy-repo owner/repo myapp --env-file .env  # private GitHub repo -> https://myapp.<domain> via Coolify
 deploy-repo --check | --list                  # Coolify API + proxy + GitHub App preflight | deployed apps
 wake-minidev                                  # wake MiniDev from Dev Windows :22 (safe in Performance Mode)
-backup-minidev                                # manual encrypted restic backup from MiniDev to Dev D:
+backup-minidev                                # manual encrypted restic backup from MiniDev to Dev T3OS
 swap-work push minidev <repo>                 # push WIP snapshot to wip/<branch> on MiniDev
 scripts/mac/build-burrow-app                  # build and install /Applications/Burrow.app
 ```

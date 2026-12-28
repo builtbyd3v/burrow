@@ -22,21 +22,21 @@ objects() { mc ls -r t/cap | awk '{print $NF}' | sort | while read -r k; do echo
 
 # ---- fake MiniDev ----
 mkdir -p "$C"/{scripts,cap,logs} ~/.ssh ~/.config/systemd/user
-cp /opt/scripts/backup-minidev.sh "$C/scripts/"; chmod 755 "$S"
+cp /opt/scripts/backup-minidev.sh /opt/scripts/backup-dev-t3os.sh "$C/scripts/"; chmod 755 "$S" "$C/scripts/backup-dev-t3os.sh"
 cp /opt/scripts/minidev-backup.{service,timer} ~/.config/systemd/user/
-printf 'RESTIC_PASSWORD=throwaway-test\nBURROW_DEV_HOST=127.0.0.1\n' > "$C/.env"
+printf 'RESTIC_PASSWORD=throwaway-test\nBURROW_DEV_T3OS_HOST=127.0.0.1\n' > "$C/.env"
 head -c 200M /dev/urandom > "$C/ballast.bin"
 sudo install -d /data/coolify/{source,ssh,backups}
 echo 'DB_USERNAME=coolify' | sudo tee /data/coolify/source/.env >/dev/null
 echo 'fake key' | sudo tee /data/coolify/ssh/key >/dev/null; sudo chmod 600 /data/coolify/ssh/key
 
-# ---- fake Dev: sshd on :2222 ----
-ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519; cp ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys
-printf 'Host dev-d\n HostName 127.0.0.1\n Port 2222\n User user\n IdentityFile %s/.ssh/id_ed25519\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n LogLevel ERROR\n' "$HOME" > ~/.ssh/config
-sudo install -d -o user /mnt/d
-sudo systemctl disable -q --now ssh.socket; echo 'Port 2222' | sudo tee /etc/ssh/sshd_config.d/port.conf >/dev/null
+# ---- fake Dev: sshd on :22 ----
+ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519_backup; cp ~/.ssh/id_ed25519_backup.pub ~/.ssh/authorized_keys; touch ~/.ssh/known_hosts
+printf 'Host dev-t3os\n HostName 127.0.0.1\n Port 22\n User user\n IdentityFile %s/.ssh/id_ed25519_backup\n StrictHostKeyChecking no\n UserKnownHostsFile %s/.ssh/known_hosts\n LogLevel ERROR\n' "$HOME" "$HOME" > ~/.ssh/config
+sudo install -d -o user /home/dev/backups
+sudo systemctl disable -q --now ssh.socket; echo 'Port 22' | sudo tee /etc/ssh/sshd_config.d/port.conf >/dev/null
 sudo ssh-keygen -A >/dev/null
-dev_open() { sudo systemctl restart ssh; for _ in $(seq 20); do nc -z 127.0.0.1 2222 && return; sleep 0.5; done; fail "sshd"; }
+dev_open() { sudo systemctl restart ssh; for _ in $(seq 20); do nc -z 127.0.0.1 22 && return; sleep 0.5; done; fail "sshd"; }
 dev_close() { sudo systemctl stop ssh; }
 
 # ---- throwaway databases and object store ----
@@ -111,7 +111,7 @@ DURING=$(( $(cat /tmp/written) - BEFORE )); touch /tmp/stop; wait $WRITER
 [ -s "$STATE" ] && grep -q 'backup OK: 1 snapshots' "$LOG" || fail "timer backup"
 ok "timer retried after port opened: $(tail -n1 "$LOG" | cut -d' ' -f2-)"
 RESTIC_PASSWORD=throwaway-test
-r() { sudo restic -r sftp:dev-d:/mnt/d/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -o BatchMode=yes dev-d -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
+r() { sudo restic -r sftp:dev-t3os:/home/dev/backups/restic-minidev --password-file /dev/stdin -o "sftp.command=ssh -F $HOME/.ssh/config -i $HOME/.ssh/id_ed25519_backup -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes dev-t3os -s sftp" "$@" <<< "$RESTIC_PASSWORD"; }
 FIRST=$(r snapshots --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["short_id"])')
 case $PRIO in "nice=19 io=idle"*) ok "restic priority: $PRIO" ;; *) fail "priority: $PRIO" ;; esac
 [ ! -e /tmp/write-errors ] && [ "$DURING" -gt 0 ] && [ "$STARTED" = "$(docker inspect -f '{{.State.StartedAt}}' cap-mysql-1 cap-minio-1)" ] \
@@ -147,7 +147,7 @@ cp "$LOG" /tmp/failed.log
 ok "MySQL down: $(tail -n1 "$LOG" | cut -d' ' -f2-)"
 docker start cap-mysql-1 >/dev/null; wait_cap
 printf '%s\n' "$RESTIC_PASSWORD" > /tmp/pw
-sleep 30 | sudo restic -r sftp:dev-d:/mnt/d/restic-minidev --password-file /tmp/pw -o "sftp.command=ssh -F $HOME/.ssh/config -o BatchMode=yes dev-d -s sftp" backup --stdin -q & sleep 6
+sleep 30 | sudo restic -r sftp:dev-t3os:/home/dev/backups/restic-minidev --password-file /tmp/pw -o "sftp.command=ssh -F $HOME/.ssh/config -i $HOME/.ssh/id_ed25519_backup -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes dev-t3os -s sftp" backup --stdin -q & sleep 6
 sudo pkill -9 -x restic; wait || true
 [ "$(r list locks --no-lock | wc -l)" -ge 1 ] || fail "no stale lock made"
 run; [ $RC = 0 ] && [ "$(r list locks --no-lock | wc -l)" = 0 ] || fail "stale lock: $OUTPUT"
@@ -216,4 +216,8 @@ N=$(sudo journalctl --no-pager | grep -c 'RESTIC_PASSWORD=' || true); [ "$N" = 0
 ok "journal holds no RESTIC_PASSWORD"
 run --dry-run; [ $RC = 0 ] || fail "dry run: $OUTPUT"; ok "dry run: $(head -n1 <<< "$OUTPUT")"
 echo "--- log lines for the status reader"; tail -n 1 "$LOG"; grep FAILED /tmp/failed.log | tail -n 1
+
+# ---- backup-dev-t3os.sh: fake ssh and restic (no real Dev or restic) ----
+bash /opt/scripts/test/backup-dev.sh /opt/scripts/backup-dev-t3os.sh
+ok "backup-dev-t3os.sh: success, Dev off, broken read, --auto not due"
 echo ALL_PASSED

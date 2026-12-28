@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restic backup: MiniDev -> Dev D:\restic-minidev over SFTP (:2222, Work Mode only).
+# restic backup: MiniDev -> Dev in T3OS over SFTP (Work only).
 # Usage: backup-minidev.sh [--dry-run | --auto]
 # --auto is what minidev-backup.timer runs: one successful backup a day (from 03:00), retried until it works.
 set -euo pipefail
@@ -9,10 +9,10 @@ CLOUD="${BURROW_CLOUD_DIR:-$HOME/cloud}"; OUT=$CLOUD/backups; LOG=$CLOUD/logs/ba
 STATE=$CLOUD/state/backup-last-ok
 mkdir -p "$OUT" "$CLOUD/logs" "$CLOUD/state"
 set -a; . "$CLOUD/.env"; set +a
-DEV_HOST="${BURROW_DEV_HOST:-dev.tailnet.ts.net}"
+DEV_HOST="${BURROW_DEV_T3OS_HOST:-dev-t3os.tailnet.ts.net}"
 : "${RESTIC_PASSWORD:?RESTIC_PASSWORD missing in .env}"
-RESTIC_REPO="sftp:dev-d:/mnt/d/restic-minidev"
-SFTP_CMD="ssh -F $HOME/.ssh/config -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=8 dev-d -s sftp"
+RESTIC_REPO="sftp:dev-t3os:/home/dev/backups/restic-minidev"
+SFTP_CMD="ssh -F $HOME/.ssh/config -i $HOME/.ssh/id_ed25519_backup -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=8 dev-t3os -s sftp"
 PATHS=("$CLOUD" /data/coolify/source/.env /data/coolify/ssh /data/coolify/backups)
 # The password goes in on stdin: sudo writes preserved environment variables to the journal.
 r() { sudo restic -r "$RESTIC_REPO" --password-file /dev/stdin -o "sftp.command=$SFTP_CMD" "$@" <<< "$RESTIC_PASSWORD"; }
@@ -31,7 +31,7 @@ if [ $AUTO = 1 ] && [ -f "$STATE" ]; then
 fi
 
 [ ! -f /tmp/burrow-performance-mode ] || skip "MiniDev is in Performance Mode; skipping backup"
-nc -z -w 2 "$DEV_HOST" 2222 2>/dev/null || skip "the backup target on Dev (WSL2 :2222) is closed; skipping backup"
+nc -z -w 2 "$DEV_HOST" 22 2>/dev/null || skip "the backup target on Dev (T3OS :22) is closed; skipping backup"
 
 if [ $DRY = 1 ]; then
   r cat config >/dev/null && echo "repo reachable: $RESTIC_REPO" || { echo "repo NOT reachable or not initialised: $RESTIC_REPO"; exit 1; }
