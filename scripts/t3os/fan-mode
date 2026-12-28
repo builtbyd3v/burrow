@@ -29,8 +29,8 @@ PID_FILE = RUN_DIR / "pid"
 STATUS_FILE = RUN_DIR / "status.json"
 
 MODES = ("auto", "full", "quiet")
-LOOP_SECONDS = 1.0
-DOWN_STEP = 2.0  # percentage points per loop: go up at once, come down slowly
+LOOP_SECONDS = 0.5
+DOWN_STEP = 3.0  # percentage points per loop: go up at once, come down slowly
 HUB_PAUSE = 1.0  # the fan hub ignores its third channel when written right after the others
 PUMP_MIN = 60.0
 FAN_MIN = 20.0
@@ -194,8 +194,8 @@ def read_pwm(path: Path) -> int:
 
 
 def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list[dict]:
-    """Write every channel, write again after a pause (fan hub third channel),
-    then read every value back. Raises WriteError on any failure or mismatch."""
+    """Write every channel, write the fan hub's third channel again after a
+    pause, then read every value back. Raises WriteError on any failure or mismatch."""
     targets = [(channel, pump_pct if channel["role"] == "pump" else fan_pct) for channel in channels]
     for channel, pct in targets:
         if channel["device"] == "kraken2023elite":
@@ -210,13 +210,25 @@ def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list
                         enable.write_text("1\n")
                     except OSError as error:
                         raise WriteError(f"write {enable} failed: {error}") from None
-        write_pwm(channel["path"], pct_to_raw(pct))
-    time.sleep(HUB_PAUSE)
-    for channel, pct in targets:
-        write_pwm(channel["path"], pct_to_raw(pct))
+            write_pwm(channel["path"], pct_to_raw(pct))
+    # The fan hub ignores its third channel when it is written right after the
+    # others: write channels 1 and 2, pause, then channel 3 twice with a pause.
+    hub = [(channel, pct) for channel, pct in targets if channel["device"] == "nzxtsmart2"]
+    for channel, pct in hub:
+        if channel["pwm"] != "pwm3":
+            write_pwm(channel["path"], pct_to_raw(pct))
+    if hub:
+        time.sleep(HUB_PAUSE)
+        for channel, pct in hub:
+            if channel["pwm"] == "pwm3":
+                write_pwm(channel["path"], pct_to_raw(pct))
+        time.sleep(HUB_PAUSE)
+        for channel, pct in hub:
+            if channel["pwm"] == "pwm3":
+                write_pwm(channel["path"], pct_to_raw(pct))
     # The fan hub reports its duty in a status report about once a second, so a
     # readback right after the write can still show the previous value.
-    deadline = time.monotonic() + 4.0
+    deadline = time.monotonic() + 5.0
     while True:
         states = []
         mismatch = None
