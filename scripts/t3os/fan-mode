@@ -214,16 +214,24 @@ def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list
     time.sleep(HUB_PAUSE)
     for channel, pct in targets:
         write_pwm(channel["path"], pct_to_raw(pct))
-    time.sleep(0.2)
-    states = []
-    for channel, pct in targets:
-        want = pct_to_raw(pct)
-        got = read_pwm(channel["path"])
-        if got != want:
-            raise WriteError(f"readback {channel['path']} is {got}, wanted {want}")
-        states.append({"device": channel["device"], "pwm": channel["pwm"], "role": channel["role"],
-                       "pct": round(pct, 1), "raw": got})
-    return states
+    # The fan hub reports its duty in a status report about once a second, so a
+    # readback right after the write can still show the previous value.
+    deadline = time.monotonic() + 4.0
+    while True:
+        states = []
+        mismatch = None
+        for channel, pct in targets:
+            want = pct_to_raw(pct)
+            got = read_pwm(channel["path"])
+            if got != want:
+                mismatch = f"readback {channel['path']} is {got}, wanted {want}"
+            states.append({"device": channel["device"], "pwm": channel["pwm"], "role": channel["role"],
+                           "pct": round(pct, 1), "raw": got})
+        if mismatch is None:
+            return states
+        if time.monotonic() >= deadline:
+            raise WriteError(mismatch)
+        time.sleep(0.5)
 
 
 def fail_safe() -> tuple[bool, str | None]:
