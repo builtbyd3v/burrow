@@ -45,7 +45,7 @@ const per=(v,k)=>Number.isFinite(v)?v/k:null
 const fmtRate=bps=>!Number.isFinite(bps)||bps<512?'0 KB/s':bps<1024?round(bps)+' B/s':bps<1048576?(bps/1024).toFixed(bps<10240?1:0)+' KB/s':(bps/1048576).toFixed(1)+' MB/s'
 const KEY_BOXES=['cap-cap-web-1','cap-media-server-1','cap-mysql-1','cap-minio-1','coolify-proxy']
 // Unknown is its own state: no data yet, or a probe failed. It never reads as on or off.
-function blank(i){return {known:false,up:false,mode:null,streams:false,os:'',restarting:false,move:null,running:null,locked:null,starting:false,live:false,apollo:false,private:false,lights:false,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
+function blank(i){return {known:false,up:false,mode:null,streams:false,os:'',restarting:false,move:null,running:null,locked:null,starting:false,live:false,apollo:false,private:false,lights:false,fan:null,leave:store.get(leaveKey(i))==='1',auto:false,autoKnown:false,now:[null,null,null,null],caps:[1,1,100,1],desc:['','','',''],extra:null,net:null}}
 // Dev's modes are its two systems. dev-status.sh decides which one answers.
 const osOf=mode=>mode==='performance'?'Windows':'T3OS'
 const clock=sec=>Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')
@@ -91,6 +91,8 @@ function derive(d,i){
  h.locked=sc==='locked'?true:sc==='unlocked'?false:null;h.starting=sc==='starting'
  if(!m)return h
  if(Array.isArray(m.running))h.running=m.running.map(String)
+ const fan=m.fan&&typeof m.fan==='object'?m.fan:null
+ h.fan=i&&fan&&['auto','full','quiet'].includes(fan.mode)?{mode:fan.mode,failSafe:fan.failSafe===true,reason:typeof fan.reason==='string'?fan.reason:'',pumpPct:Number.isFinite(fan.pumpPct)?fan.pumpPct:null,fanPct:Number.isFinite(fan.fanPct)?fan.fanPct:null,sensors:fan.sensors&&typeof fan.sensors==='object'?fan.sensors:null}:null
  const diskAvail=Number.isFinite(m.diskC?.avail)?m.diskC.avail:null
  const diskTotal=Number.isFinite(m.diskC?.total)?m.diskC.total:null
  const diskPct=Number.isFinite(m.diskC?.pct)?round(m.diskC.pct):(Number.isFinite(m.diskC?.used)&&diskTotal>0?round(m.diskC.used/diskTotal*100):null)
@@ -1025,6 +1027,7 @@ function committed(s,i,patch){
   if(patch.private!=null)(d.privateMode??={})[host]=patch.private
   if(patch.auto!=null)(d.autoLogin??={})[host]=patch.auto
   if(patch.apollo!=null)d.devApollo=patch.apollo?'running':'stopped'
+  if(patch.fan!=null&&d.devHost)d.devHost.fan=patch.fan
  }
  if(s.watch)patchViewer(s)
  else if(settledUI(s))render(s)
@@ -1372,7 +1375,10 @@ function model(s,i){
 function rocker(s,i){
  const m=s.hosts[i]
  if(!m.up)return '<div class="mode" aria-hidden="true"></div>'
- return `<div class="mode">${buttons('mode/'+i,modes,m.mode,'toggle')}</div>`
+ const t3os=i&&m.mode===0
+ const fan=t3os?`<div class="group fanModes" role="group" aria-label="Fan mode">${['auto','full','quiet'].map((k,j)=>b('fan/'+i+'/'+k,['Auto','Full','Quiet'][j],'','',press(m.fan?.mode===k))).join('')}</div>`:''
+ const lights=t3os?b('lights-off/1','Lights off','moon','quiet lightsOff'):''
+ return `<div class="mode">${buttons('mode/'+i,modes,m.mode,'toggle')}${fan}${lights}</div>`
 }
 // One real web stream: the moonlight-web bridge page for this PC's Desktop app, as the React Streams card embeds it.
 function viewer(s){
@@ -1808,12 +1814,13 @@ function systemSettings(s){
  const powerArea=`<div class="powerZone"><div class="settingLine"><h3>Power</h3><small>${Date.now()-(s.unconfirmed[i]?.at??-1e9)<15*60e3?`Could not confirm the ${s.unconfirmed[i].op==='power'?'shutdown':'restart'}`:waiting||!h.up?'':'Hold 1.2 s · save your work first'}</small></div><div class="pcKeys">${power}${h.up?powerKey('power',i,'Shut down'):''}</div>${plug}</div>`
  const auto=settingSwitch('auto/'+i,i?'Auto-login on next Windows start':'Auto-login on next boot',h.auto,!h.autoKnown,press(h.auto))
  const lights=i?settingSwitch('lights/1','Hardware lights',h.lights,!h.mode):''
+ const fanLine=i&&h.mode===0&&h.fan?`<p class="effect" data-fan>Fan ${h.fan.mode}${h.fan.pumpPct!=null?` · pump ${h.fan.pumpPct}%`:''}${h.fan.fanPct!=null?` · fans ${h.fan.fanPct}%`:''}${h.fan.failSafe?` · fail-safe 100%${h.fan.reason?`: ${html(h.fan.reason)}`:''}`:''}</p>`:''
  const issues=!i?healthIssues(s).filter(x=>x.kind!=='switch'):[]
  const healthHtml=issues.length?`<div class="healthList" role="status">${issues.map(x=>`<span>${html(x.text)}</span>`).join('')}</div>`:''
  if(!h.up)return `<div class="sleepState"><h3>${offText(s,i)}</h3><p>${moveText(h)||(!h.autoKnown?'':i?(h.auto?'Auto-login is set for the next Windows start.':'It normally starts in T3OS.'):h.auto?'Auto-login is set for the next boot.':'The next boot will stop at the lock screen.')}</p></div>${healthHtml}${h.known?`<div class="pcAccess">${auto}</div>`:''}${h.restarting?'':powerArea}`
  const rate=s.netRate[i]
  const netLine=h.net?`<div class="settingLine netLine"><span>Network</span><small class="netReadout">${rate?`↓ ${fmtRate(rate.rx)} · ↑ ${fmtRate(rate.tx)}`:'Measuring…'}</small></div>`:''
- return `<div class="pcMode"><div class="settingLine"><h3>Mode</h3></div>${rocker(s,i)}<p class="effect" aria-live="polite" data-effect>${modeText(s,i)}</p></div>
+ return `<div class="pcMode"><div class="settingLine"><h3>Mode</h3></div>${rocker(s,i)}<p class="effect" aria-live="polite" data-effect>${modeText(s,i)}</p>${fanLine}</div>
  ${healthHtml}<div class="pcAccess">${i&&!h.mode?'':`<div class="settingLine screenLine" data-screen-control aria-live="polite">${screenControl(s,i,false)}</div>`}
  ${auto}${lights}${netLine}</div>
  ${powerArea}`
@@ -1984,7 +1991,7 @@ function unbusy(s,k){
  if(k<2&&s.power[k])return
  for(const x of many('[data-busy="'+k+'"]',root)){x.disabled=false;delete x.dataset.busy}
 }
-const WRITES=['auto','lights','reboot','power','cycle','lock','wake','mode','play','end','endview','private','apollo']
+const WRITES=['auto','lights','reboot','power','cycle','lock','wake','mode','fan','lights-off','play','end','endview','private','apollo']
 const native=()=>window.burrowDevice==='phone'||window.burrowDevice==='tablet'
 const plugShown=s=>!native()&&s.plug===true
 const apolloURL=i=>`https://${BURROW[hostKey[i]]}:47990`
@@ -2072,6 +2079,12 @@ function act(s,code,button){
  case 'lights':
   if(i!==1||!h?.mode)return
   s.sel=1;return call(s,button,'/api/dev/lights',{action:h.lights?'off':'on'},h.lights?'Turning off…':'Turning on…',{lights:!h.lights})
+ case 'fan':
+  if(i!==1||!h?.up||h.mode!==0||!['auto','full','quiet'].includes(extra))return
+  s.sel=1;return call(s,button,'/api/dev/fan',{action:extra},'Setting fan mode…',{fan:{...(h.fan||{}),mode:extra}})
+ case 'lights-off':
+  if(i!==1||!h?.up||h.mode!==0)return
+  s.sel=1;return call(s,button,'/api/dev/lights-off',{},'Turning lights off…')
  case 'metric':case 'shut':
   if(!h.up)return
   s.sel=i

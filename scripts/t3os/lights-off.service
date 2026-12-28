@@ -1,0 +1,11 @@
+# /etc/systemd/system/lights-off.service
+# Turns off every hardware light on the PC (OpenRGB controllers and the Kraken
+# LCD). Started on demand by the Control Center; not enabled at boot.
+[Unit]
+Description=Turn off all hardware lights (OpenRGB and Kraken LCD)
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lights-off
+TimeoutStartSec=600

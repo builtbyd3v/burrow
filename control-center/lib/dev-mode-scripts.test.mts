@@ -193,6 +193,45 @@ exit "$(cat '${p("ssh-rc")}' 2>/dev/null || echo 0)"
   reply("32000 20000 1000 400 600 40 77\n\nunlocked\n10 20\n");
   deq(JSON.parse(sh("dev-metrics.sh", "performance").stdout).running, []);
 
+  // ---- dev-metrics.sh in T3OS carries the fan status from fan-mode status --json ----
+  reset();
+  const fanJson = JSON.stringify({ mode: "auto", service: "running", failSafe: false, reason: null, targetPct: 37, pumpPct: 60, fanPct: 37, sensors: { cpu: 51, coolant: 32, ram: 39 } });
+  reply(`32000 20000 1000 400 600 40 77\nNVIDIA GeForce RTX 4070 Ti, 32, 33, 12282, 0, 9.90\n\n10 20\nClaude (2);build\n${fanJson}\n`);
+  const mf = JSON.parse(sh("dev-metrics.sh", "work").stdout);
+  eq(mf.fan.mode, "auto");
+  eq(mf.fan.pumpPct, 60);
+  eq(mf.fan.fanPct, 37);
+  match(read("ssh-log"), /fan-mode status --json/);
+  reply("32000 20000 1000 400 600 40 77\n\n\n10 20\n\n\n");
+  eq(JSON.parse(sh("dev-metrics.sh", "work").stdout).fan, null);
+
+  // ---- dev-t3os.sh: fan mode and lights off over SSH to T3OS ----
+  reset();
+  answers(null, LINUX);
+  reply("mode: full\n");
+  let t = sh("dev-t3os.sh", "fan", "full");
+  eq(t.status, 0, t.stderr);
+  eq(read("ssh-log").trim(), "dev-t3os sudo fan-mode full");
+  eq(t.stdout.trim(), "mode: full");
+  reset();
+  answers(null, LINUX);
+  reply("Lights off started.\n");
+  t = sh("dev-t3os.sh", "lights-off");
+  eq(t.status, 0, t.stderr);
+  eq(read("ssh-log").trim(), "dev-t3os sudo systemctl start --no-block lights-off.service");
+  // Unreachable T3OS sends nothing; a failed command is an error; bad arguments exit 1.
+  reset();
+  eq(sh("dev-t3os.sh", "fan", "auto").status, 2);
+  eq(sh("dev-t3os.sh", "lights-off").status, 2);
+  eq(read("ssh-log"), "");
+  reset();
+  answers(null, LINUX);
+  reply("fan-mode: permission denied\n", 1);
+  t = sh("dev-t3os.sh", "fan", "quiet");
+  eq(t.status, 1);
+  match(t.stderr, /permission denied/);
+  for (const args of [[], ["fan"], ["fan", "party"], ["party"]]) eq(sh("dev-t3os.sh", ...args).status, 1, args.join(" "));
+
   // ---- Restart stays in the system that runs; shutdown works from both ----
   for (const [script, verb] of [["restart-pc.sh", "reboot"], ["shutdown-pc.sh", "poweroff"]]) {
     reset();

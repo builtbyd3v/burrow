@@ -1,0 +1,567 @@
+#!/usr/bin/python3
+"""Fan modes for the NZXT Kraken Elite 2023 (pump + radiator fan) and the NZXT
+RGB & Fan Controller (nzxtsmart2, three case fan channels).
+
+  fan-mode auto|full|quiet   set the mode (saved in /var/lib/fan-mode/mode)
+  fan-mode status [--json]   show the mode, sensors and channel speeds
+  fan-mode daemon            control loop (fan-mode.service)
+  fan-mode fail-safe         set every channel to 100% without changing the mode
+
+Sensors are found by hwmon name, never by hwmon number: k10temp (CPU, hottest
+of its temp inputs), kraken2023elite (the input labelled Coolant) and two
+spd5118 (RAM, hottest of the two). A missing or odd sensor, a failed write or
+readback, or the service stopping or crashing sets every channel to 100%.
+"""
+
+import json
+import os
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+
+SYSFS = Path(os.environ.get("FAN_MODE_SYSFS", "/sys/class/hwmon"))
+STATE_DIR = Path(os.environ.get("FAN_MODE_STATE_DIR", "/var/lib/fan-mode"))
+RUN_DIR = Path(os.environ.get("FAN_MODE_RUN_DIR", "/run/fan-mode"))
+MODE_FILE = STATE_DIR / "mode"
+PID_FILE = RUN_DIR / "pid"
+STATUS_FILE = RUN_DIR / "status.json"
+
+MODES = ("auto", "full", "quiet")
+LOOP_SECONDS = 1.0
+DOWN_STEP = 2.0  # percentage points per loop: go up at once, come down slowly
+HUB_PAUSE = 1.0  # the fan hub ignores its third channel when written right after the others
+PUMP_MIN = 60.0
+FAN_MIN = 20.0
+THRESHOLDS = {"cpu": 88.0, "coolant": 45.0, "ram": 48.0}
+
+# Piecewise linear curves: (temperature C, percent). Quiet is lower, with the
+# same 100% points as Auto.
+CURVES = {
+    "auto": {
+        "cpu": [(45, 25), (60, 40), (75, 65), (88, 100)],
+        "coolant": [(30, 25), (36, 40), (41, 65), (45, 100)],
+        "ram": [(36, 25), (41, 45), (45, 70), (48, 100)],
+    },
+    "quiet": {
+        "cpu": [(50, 20), (65, 30), (78, 55), (88, 100)],
+        "coolant": [(33, 20), (38, 30), (42, 55), (45, 100)],
+        "ram": [(39, 20), (43, 30), (46, 55), (48, 100)],
+    },
+}
+
+
+class SensorError(Exception):
+    pass
+
+
+class WriteError(Exception):
+    pass
+
+
+def read_int(path: Path) -> int:
+    try:
+        text = path.read_text().strip()
+    except OSError as error:
+        raise SensorError(f"cannot read {path}: {error}") from None
+    try:
+        return int(text)
+    except ValueError:
+        raise SensorError(f"odd value in {path}: {text!r}") from None
+
+
+def hwmon_devices() -> dict[str, list[Path]]:
+    devices: dict[str, list[Path]] = {}
+    try:
+        entries = sorted(SYSFS.glob("hwmon*"))
+    except OSError as error:
+        raise SensorError(f"cannot list {SYSFS}: {error}") from None
+    for folder in entries:
+        try:
+            name = (folder / "name").read_text().strip()
+        except OSError:
+            continue
+        devices.setdefault(name, []).append(folder)
+    return devices
+
+
+def read_sensors() -> dict:
+    devices = hwmon_devices()
+
+    cpu_devices = devices.get("k10temp", [])
+    if not cpu_devices:
+        raise SensorError("missing k10temp sensor")
+    cpu_values = []
+    for folder in cpu_devices:
+        for path in sorted(folder.glob("temp*_input")):
+            value = read_int(path) / 1000.0
+            if not 0 < value < 150:
+                raise SensorError(f"odd CPU temperature {value} C in {path}")
+            cpu_values.append(value)
+    if not cpu_values:
+        raise SensorError("missing k10temp temperature input")
+
+    kraken = devices.get("kraken2023elite", [])
+    if not kraken:
+        raise SensorError("missing kraken2023elite sensor")
+    coolant_values = []
+    for folder in kraken:
+        for path in sorted(folder.glob("temp*_input")):
+            label_path = path.with_name(path.name.replace("_input", "_label"))
+            try:
+                label = label_path.read_text().strip()
+            except OSError:
+                label = ""
+            if "coolant" not in label.lower():
+                continue
+            value = read_int(path) / 1000.0
+            if not 0 < value < 100:
+                raise SensorError(f"odd coolant temperature {value} C in {path}")
+            coolant_values.append(value)
+    if not coolant_values:
+        raise SensorError("missing coolant temperature sensor")
+
+    ram_devices = devices.get("spd5118", [])
+    if len(ram_devices) < 2:
+        raise SensorError(f"expected 2 spd5118 RAM sensors, found {len(ram_devices)}")
+    ram_values = []
+    for folder in ram_devices:
+        path = folder / "temp1_input"
+        value = read_int(path) / 1000.0
+        if not 0 < value < 100:
+            raise SensorError(f"odd RAM temperature {value} C in {path}")
+        ram_values.append(value)
+
+    return {
+        "cpu": max(cpu_values),
+        "coolant": max(coolant_values),
+        "ram": max(ram_values),
+        "ramDimms": ram_values,
+    }
+
+
+def find_channels(strict: bool = True) -> list[dict]:
+    devices = hwmon_devices()
+    channels: list[dict] = []
+    for folder in devices.get("kraken2023elite", []):
+        for pwm in ("pwm1", "pwm2"):
+            path = folder / pwm
+            if not path.exists():
+                if strict:
+                    raise SensorError(f"missing {path}")
+                continue
+            channels.append({"device": "kraken2023elite", "pwm": pwm, "path": path,
+                             "role": "pump" if pwm == "pwm1" else "fan"})
+    for folder in devices.get("nzxtsmart2", []):
+        for pwm in ("pwm1", "pwm2", "pwm3"):
+            path = folder / pwm
+            if not path.exists():
+                if strict:
+                    raise SensorError(f"missing {path}")
+                continue
+            channels.append({"device": "nzxtsmart2", "pwm": pwm, "path": path, "role": "fan"})
+    if strict and len(channels) != 5:
+        raise SensorError(f"expected 5 NZXT fan channels, found {len(channels)}")
+    return channels
+
+
+def pct_to_raw(pct: float) -> int:
+    return max(0, min(255, round(pct * 255 / 100)))
+
+
+def raw_to_pct(raw: int) -> float:
+    return round(raw * 100 / 255, 1)
+
+
+def write_pwm(path: Path, raw: int) -> None:
+    try:
+        with open(path, "w") as handle:
+            handle.write(f"{raw}\n")
+    except OSError as error:
+        raise WriteError(f"write {path} failed: {error}") from None
+
+
+def read_pwm(path: Path) -> int:
+    try:
+        text = path.read_text().strip()
+    except OSError as error:
+        raise WriteError(f"read {path} failed: {error}") from None
+    try:
+        return int(text)
+    except ValueError:
+        raise WriteError(f"odd value in {path}: {text!r}") from None
+
+
+def apply_targets(channels: list[dict], pump_pct: float, fan_pct: float) -> list[dict]:
+    """Write every channel, write again after a pause (fan hub third channel),
+    then read every value back. Raises WriteError on any failure or mismatch."""
+    targets = [(channel, pump_pct if channel["role"] == "pump" else fan_pct) for channel in channels]
+    for channel, pct in targets:
+        if channel["device"] == "kraken2023elite":
+            enable = channel["path"].with_name(channel["pwm"] + "_enable")
+            if enable.exists():
+                try:
+                    current = enable.read_text().strip()
+                except OSError as error:
+                    raise WriteError(f"read {enable} failed: {error}") from None
+                if current != "1":
+                    try:
+                        enable.write_text("1\n")
+                    except OSError as error:
+                        raise WriteError(f"write {enable} failed: {error}") from None
+        write_pwm(channel["path"], pct_to_raw(pct))
+    time.sleep(HUB_PAUSE)
+    for channel, pct in targets:
+        write_pwm(channel["path"], pct_to_raw(pct))
+    time.sleep(0.2)
+    states = []
+    for channel, pct in targets:
+        want = pct_to_raw(pct)
+        got = read_pwm(channel["path"])
+        if got != want:
+            raise WriteError(f"readback {channel['path']} is {got}, wanted {want}")
+        states.append({"device": channel["device"], "pwm": channel["pwm"], "role": channel["role"],
+                       "pct": round(pct, 1), "raw": got})
+    return states
+
+
+def fail_safe() -> tuple[bool, str | None]:
+    """Set every channel that exists to 100%. Never raises."""
+    try:
+        channels = find_channels(strict=False)
+    except SensorError as error:
+        return False, str(error)
+    if not channels:
+        return False, "no NZXT fan channels found"
+    try:
+        apply_targets(channels, 100.0, 100.0)
+        return True, None
+    except WriteError as error:
+        return False, str(error)
+
+
+def read_mode() -> str:
+    try:
+        mode = MODE_FILE.read_text().strip()
+    except OSError:
+        return "auto"
+    return mode if mode in MODES else "auto"
+
+
+def write_mode(mode: str) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = MODE_FILE.with_name(f".mode.{os.getpid()}")
+    tmp.write_text(mode + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, MODE_FILE)
+
+
+def curve_pct(points: list[tuple[float, float]], temp: float) -> float:
+    if temp >= points[-1][0]:
+        return 100.0
+    if temp <= points[0][0]:
+        return float(points[0][1])
+    for (t0, p0), (t1, p1) in zip(points, points[1:]):
+        if temp <= t1:
+            return p0 + (p1 - p0) * (temp - t0) / (t1 - t0)
+    return 100.0
+
+
+def target_for(mode: str, sensors: dict) -> tuple[float, bool]:
+    """Returns (fan target percent, threshold hit)."""
+    if mode == "full":
+        return 100.0, True
+    curve = CURVES[mode]
+    target = max(curve_pct(curve["cpu"], sensors["cpu"]),
+                 curve_pct(curve["coolant"], sensors["coolant"]),
+                 curve_pct(curve["ram"], sensors["ram"]))
+    hit = (sensors["cpu"] >= THRESHOLDS["cpu"] or sensors["coolant"] >= THRESHOLDS["coolant"]
+           or sensors["ram"] >= THRESHOLDS["ram"])
+    if hit:
+        target = 100.0
+    return max(target, FAN_MIN), hit
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def read_pid() -> int | None:
+    try:
+        pid = int(PID_FILE.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 0 and pid_alive(pid) else None
+
+
+def write_status(payload: dict) -> None:
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATUS_FILE.with_name(f".status.{os.getpid()}")
+    tmp.write_text(json.dumps(payload, sort_keys=True) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATUS_FILE)
+
+
+def initial_pct() -> float:
+    """Start from the fans' current speed so a restart comes down slowly."""
+    try:
+        channels = find_channels(strict=False)
+    except SensorError:
+        return 100.0
+    values = []
+    for channel in channels:
+        if channel["role"] != "fan":
+            continue
+        try:
+            values.append(raw_to_pct(read_pwm(channel["path"])))
+        except WriteError:
+            continue
+    return max(values) if values else 100.0
+
+
+def wait_next(stop: threading.Event, wake: threading.Event, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        if wake.wait(min(remaining, 0.5)):
+            return
+
+
+def daemon() -> int:
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    PID_FILE.write_text(f"{os.getpid()}\n")
+    os.chmod(PID_FILE, 0o644)
+    stop = threading.Event()
+    wake = threading.Event()
+
+    def on_stop(_signum, _frame):
+        stop.set()
+
+    def on_wake(_signum, _frame):
+        wake.set()
+
+    signal.signal(signal.SIGTERM, on_stop)
+    signal.signal(signal.SIGINT, on_stop)
+    signal.signal(signal.SIGHUP, on_wake)
+
+    current = initial_pct()
+    try:
+        while not stop.is_set():
+            wake.clear()
+            mode = read_mode()
+            sensors = None
+            channels = None
+            fail_safe_state = False
+            reason = None
+            try:
+                sensors = read_sensors()
+                channels = find_channels(strict=True)
+            except SensorError as error:
+                fail_safe_state = True
+                reason = str(error)
+                current = 100.0
+                ok, write_error = fail_safe()
+                if not ok:
+                    reason = f"{reason}; fail-safe write failed: {write_error}"
+                write_status({
+                    "mode": mode, "failSafe": fail_safe_state, "reason": reason,
+                    "targetPct": 100.0, "pumpPct": 100.0, "fanPct": 100.0,
+                    "sensors": sensors, "channels": None,
+                    "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                })
+                wait_next(stop, wake, LOOP_SECONDS)
+                continue
+
+            target, hit = target_for(mode, sensors)
+            if target >= current:
+                current = target
+            else:
+                current = max(target, current - DOWN_STEP)
+            pump = max(PUMP_MIN, current)
+            states = None
+            try:
+                states = apply_targets(channels, pump, current)
+            except WriteError as error:
+                fail_safe_state = True
+                reason = f"write failed: {error}"
+                current = 100.0
+                pump = 100.0
+                ok, write_error = fail_safe()
+                if not ok:
+                    reason = f"{reason}; fail-safe write failed: {write_error}"
+                try:
+                    channels = find_channels(strict=False)
+                    states = []
+                    for channel in channels:
+                        raw = read_pwm(channel["path"])
+                        states.append({"device": channel["device"], "pwm": channel["pwm"],
+                                       "role": channel["role"], "pct": raw_to_pct(raw), "raw": raw})
+                except (SensorError, WriteError):
+                    states = None
+            write_status({
+                "mode": mode, "failSafe": fail_safe_state, "reason": reason,
+                "targetPct": round(target, 1), "pumpPct": round(pump, 1), "fanPct": round(current, 1),
+                "sensors": sensors, "channels": states,
+                "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            })
+            wait_next(stop, wake, LOOP_SECONDS)
+    finally:
+        fail_safe()
+        try:
+            PID_FILE.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+def live_channels() -> list[dict] | None:
+    try:
+        channels = find_channels(strict=False)
+    except SensorError:
+        return None
+    states = []
+    for channel in channels:
+        try:
+            raw = read_pwm(channel["path"])
+        except WriteError:
+            continue
+        states.append({"device": channel["device"], "pwm": channel["pwm"], "role": channel["role"],
+                       "pct": raw_to_pct(raw), "raw": raw})
+    return states
+
+
+def status() -> dict:
+    mode = read_mode()
+    pid = read_pid()
+    saved = {}
+    if pid is not None:
+        try:
+            saved = json.loads(STATUS_FILE.read_text())
+        except (OSError, ValueError):
+            saved = {}
+    try:
+        sensors = read_sensors()
+        sensor_error = None
+    except SensorError as error:
+        sensors = None
+        sensor_error = str(error)
+    channels = live_channels()
+    if pid is None:
+        fail_safe_state = True
+        reason = "service stopped"
+        target = 100.0
+    else:
+        fail_safe_state = bool(saved.get("failSafe", False))
+        reason = saved.get("reason")
+        target = saved.get("targetPct")
+    pump_pct = None
+    fan_pct = None
+    if channels:
+        pumps = [c["pct"] for c in channels if c["role"] == "pump"]
+        fans = [c["pct"] for c in channels if c["role"] == "fan"]
+        pump_pct = max(pumps) if pumps else None
+        fan_pct = max(fans) if fans else None
+    return {
+        "mode": mode,
+        "service": "running" if pid is not None else "stopped",
+        "pid": pid,
+        "failSafe": fail_safe_state,
+        "reason": reason,
+        "targetPct": target,
+        "pumpPct": pump_pct,
+        "fanPct": fan_pct,
+        "sensors": sensors,
+        "sensorError": sensor_error,
+        "thresholds": THRESHOLDS,
+        "channels": channels,
+        "updatedAt": saved.get("updatedAt"),
+    }
+
+
+def print_status(data: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(data, sort_keys=True))
+        return
+    print(f"mode: {data['mode']}")
+    print(f"service: {data['service']}" + (f" (pid {data['pid']})" if data["pid"] else ""))
+    print(f"fail-safe: {'YES' if data['failSafe'] else 'no'}" + (f" ({data['reason']})" if data["reason"] else ""))
+    print(f"target: {data['targetPct']}%  pump: {data['pumpPct']}%  fans: {data['fanPct']}%")
+    sensors = data["sensors"]
+    if sensors:
+        dimms = ", ".join(f"{v:.1f}" for v in sensors["ramDimms"])
+        print(f"sensors: cpu {sensors['cpu']:.1f} C, coolant {sensors['coolant']:.1f} C, ram {sensors['ram']:.1f} C ({dimms})")
+    elif data["sensorError"]:
+        print(f"sensors: error: {data['sensorError']}")
+    if data["channels"]:
+        print("channels: " + ", ".join(f"{c['device']} {c['pwm']}={c['pct']}% ({c['raw']})" for c in data["channels"]))
+    if data["updatedAt"]:
+        print(f"updated: {data['updatedAt']}")
+
+
+def set_mode(mode: str) -> int:
+    write_mode(mode)
+    pid = read_pid()
+    if pid is not None:
+        before = status().get("updatedAt")
+        try:
+            os.kill(pid, signal.SIGHUP)
+        except OSError:
+            pass
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            data = status()
+            if data["mode"] == mode and data["updatedAt"] and data["updatedAt"] != before:
+                if mode != "full" or (data["pumpPct"] == 100.0 and data["fanPct"] == 100.0):
+                    print_status(data, False)
+                    return 0
+            time.sleep(0.2)
+        print_status(status(), False)
+        return 0
+    # No daemon: apply once so the command still does something, and say so.
+    if mode == "full":
+        ok, error = fail_safe()
+        print("service not running; set every channel to 100%" if ok else f"service not running; fail-safe failed: {error}")
+        return 0 if ok else 1
+    try:
+        sensors = read_sensors()
+        channels = find_channels(strict=True)
+        target, _ = target_for(mode, sensors)
+        pump = max(PUMP_MIN, target)
+        apply_targets(channels, pump, target)
+        print(f"service not running; applied {mode} once: pump {pump:.0f}%, fans {target:.0f}%")
+        return 0
+    except (SensorError, WriteError) as error:
+        ok, write_error = fail_safe()
+        print(f"service not running; {error}; " + ("set every channel to 100%" if ok else f"fail-safe failed: {write_error}"))
+        return 1
+
+
+def main(argv: list[str]) -> int:
+    command = argv[1] if len(argv) > 1 else ""
+    if command in MODES:
+        return set_mode(command)
+    if command == "status":
+        print_status(status(), "--json" in argv[2:] or "json" in argv[2:])
+        return 0
+    if command == "daemon":
+        return daemon()
+    if command == "fail-safe":
+        ok, error = fail_safe()
+        if ok:
+            print("set every channel to 100%")
+            return 0
+        print(f"fail-safe failed: {error}", file=sys.stderr)
+        return 1
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
