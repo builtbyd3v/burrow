@@ -22,6 +22,7 @@ if (( DRY )); then
   exit 0
 fi
 
+cd /mnt/c # a Windows program does not start from a Linux folder ("Invalid argument")
 /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive -Command "
 \$ErrorActionPreference = 'Stop'
 \$mac = [byte[]]($MAC_BYTES)

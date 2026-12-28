@@ -182,6 +182,14 @@ exit "$(cat '${p("ssh-rc")}' 2>/dev/null || echo 0)"
   eq(m.gpu.temp, 32);
   eq(m.screen, null);
   deq(m.running, ["Claude (2)", "build"]);
+  // The disk number is the system plus the work folder. The command itself runs here, with a fake df.
+  const command = read("ssh-log").slice("dev-t3os ".length);
+  const disk = (...rows: string[]) => {
+    writeFileSync(p("bin", "df"), `#!/bin/bash\nprintf '%s\\n' 'Filesystem 1B-blocks Used Avail' ${rows.map((r) => `'${r}'`).join(" ")}\n`, { mode: 0o755 });
+    return spawnSync("bash", ["-c", command], { encoding: "utf8", env: { ...process.env, PATH: `${p("bin")}:${process.env.PATH}` } }).stdout.split("\n")[0].split(" ").slice(2, 6);
+  };
+  deq(disk("/dev/root 100 40 60", "/dev/home 1000 160 740"), ["1100", "200", "800", "20"]);
+  deq(disk("/dev/root 100 40 60", "/dev/root 100 40 60"), ["100", "40", "60", "40"]); // no separate /home
   reply("32000 20000 1000 400 600 40 77\n\nunlocked\n10 20\n");
   deq(JSON.parse(sh("dev-metrics.sh", "performance").stdout).running, []);
 

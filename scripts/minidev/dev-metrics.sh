@@ -48,7 +48,8 @@ ENC=$(printf '%s' "$PS" | iconv -t UTF-16LE | base64 -w0)
 
 SH=$(cat <<'EOF'
 awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{printf "%.0f %.0f ", t*1024, a*1024}' /proc/meminfo
-df -B1 --output=size,used,avail,pcent / | awk 'NR==2{sub("%","",$4); printf "%s %s %s %s ", $1, $2, $3, $4}'
+# The system plus /home, where the work lives. One line per disk, so a /home without its own disk counts once.
+df -B1 --output=source,size,used,avail / /home | awk 'NR>1 && !seen[$1]++ {t+=$2; u+=$3; a+=$4} END{printf "%.0f %.0f %.0f %.0f ", t, u, a, u*100/(u+a)}'
 awk '{print int($1)}' /proc/uptime
 echo "$(timeout 3 nvidia-smi --query-gpu=name,temperature.gpu,memory.used,memory.total,utilization.gpu,power.draw --format=csv,noheader,nounits 2>/dev/null | head -1)"
 echo
