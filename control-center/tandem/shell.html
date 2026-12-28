@@ -1212,8 +1212,14 @@ button.healthBanner:hover:not(:disabled){background:#f3b35428}
  .statusRefresh[aria-busy=true] .i{animation:screenTurn .85s linear infinite}
 }
 .mode{flex-wrap:wrap;gap:6px;align-items:center}
+.mode .fanLabel{flex:0 0 auto;white-space:nowrap}
 .mode .fanModes{flex:0 0 auto}
 .mode .fanModes button{min-height:31px;padding:5px 9px;font-size:12px}
 .mode .lightsOff{flex:0 0 auto;min-height:31px;padding:5px 10px;font-size:12px;gap:5px}
 .mode .lightsOff .i{width:13px;height:13px}
+@container frame (max-width:595px){
+ .mode{gap:4px}
+ .mode .fanModes button{padding:5px 7px}
+ .mode .lightsOff{padding:5px 8px;gap:4px}
+}
 </style></head><body><main id="board"></main><script>/*BURROW_MODULES*/</script></body></html>

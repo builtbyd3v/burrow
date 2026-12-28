@@ -1376,7 +1376,7 @@ function rocker(s,i){
  const m=s.hosts[i]
  if(!m.up)return '<div class="mode" aria-hidden="true"></div>'
  const t3os=i&&m.mode===0
- const fan=t3os?`<div class="group fanModes" role="group" aria-label="Fan mode">${['auto','full','quiet'].map((k,j)=>b('fan/'+i+'/'+k,['Auto','Full','Quiet'][j],'','',press(m.fan?.mode===k))).join('')}</div>`:''
+ const fan=t3os?`<small class="fanLabel" aria-hidden="true">Fans</small><div class="group fanModes" role="group" aria-label="Fan mode">${['auto','full','quiet'].map((k,j)=>b('fan/'+i+'/'+k,['Auto','Full','Quiet'][j],'','',press(m.fan?.mode===k))).join('')}</div>`:''
  const lights=t3os?b('lights-off/1','Lights off','moon','quiet lightsOff'):''
  return `<div class="mode">${buttons('mode/'+i,modes,m.mode,'toggle')}${fan}${lights}</div>`
 }

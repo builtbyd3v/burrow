@@ -242,6 +242,7 @@ for (const device of [undefined, "phone-browser"]) {
 
   await show({ state: "work", os: "t3os" }, fan);
   for (const view of [home(), settings()]) {
+    ok(/<small class="fanLabel"[^>]*>Fans<\/small><div class="group fanModes"/.test(view), "Fans label before the fan modes: " + view);
     ok(/data-do="fan\/1\/auto"[^>]*aria-pressed="true"/.test(view), "Auto fan is on: " + view);
     ok(/data-do="fan\/1\/full"/.test(view) && /data-do="fan\/1\/quiet"/.test(view), "all three fan modes shown");
     ok(/data-do="lights-off\/1"/.test(view), "Lights off shown in T3OS");
@@ -273,7 +274,7 @@ for (const device of [undefined, "phone-browser"]) {
 
   // Windows (Performance) has no T3OS fan or lights-off controls.
   await show({ state: "performance", os: "windows" }, fan);
-  for (const view of [home(), settings()]) ok(!/data-do="(fan|lights-off)\//.test(view), view);
+  for (const view of [home(), settings()]) ok(!/data-do="(fan|lights-off)\//.test(view) && !/fanLabel/.test(view), view);
 }
 
 console.log("computers tests passed");
