@@ -196,7 +196,7 @@
 
 #### MiniDev -> Dev T3OS (restore MiniDev)
 
-Run on MiniDev with Dev in Work Mode (T3OS). On a rebuilt MiniDev, first restore the `dev-t3os` SSH alias and key (`~/.ssh/id_ed25519_backup`), and take `RESTIC_PASSWORD` from your off-box copy.
+Run on MiniDev with Dev in Work Mode (T3OS). On a rebuilt MiniDev, first restore the `dev-t3os` SSH alias and key (`~/.ssh/id_ed25519_backup`), and take `RESTIC_PASSWORD` from the MacBook copy (`~/.config/home-cloud/restic-password.txt`).
 
 1. Stop the timer, so a half restored state is not backed up: `systemctl --user stop minidev-backup.timer`.
 2. Restore a snapshot to a staging folder. It contains secrets, so delete it when you finish.
