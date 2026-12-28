@@ -1,0 +1,13 @@
+#!/bin/bash
+# All lights of this PC off: RAM, graphics card, board, NZXT strips and fans, cooler screen. Dev, 2026-12-28.
+export QT_QPA_PLATFORM=offscreen HOME=/root; modprobe i2c-dev; rc=0
+n=0; while IFS= read -r name; do
+  case $name in *NZXT*) m=(-m direct -c 000000);; *) m=(-m off);; esac
+  timeout 60 openrgb --noautoconnect -d "$n" "${m[@]}" >/dev/null 2>&1 && echo "off: $name" || { echo "FAILED: $name"; rc=1; }
+  n=$((n+1))
+done < <(timeout 60 openrgb --noautoconnect -l 2>/dev/null | sed -n 's/^[0-9]*: //p')
+# As Windows does it: every device black in one run. The fan hub needs a second one.
+for i in 1 2; do timeout 90 openrgb --noautoconnect -m direct -c 000000 >/dev/null 2>&1 || rc=1; sleep 2; done
+/opt/liquidctl/bin/liquidctl --match Kraken set lcd screen brightness 0 && echo "off: cooler screen" || rc=1
+[ $n -ge 7 ] || { echo "only $n devices found"; rc=1; }
+exit $rc

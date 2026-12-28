@@ -227,4 +227,54 @@ for (const device of [undefined, "phone-browser"]) {
   eq(issues(), "");
 }
 
+// Dev in T3OS: fan mode and Lights off sit next to Work/Performance; Windows has neither.
+{
+  const { server, run, poll, press } = await boot();
+  const html = (code: string) => run(code) as string;
+  const fan = { mode: "auto", service: "running", failSafe: false, reason: null, targetPct: 37, pumpPct: 60, fanPct: 37, sensors: { cpu: 51, coolant: 32, ram: 39 } };
+  const show = async (dev: Json, devFan: Json | null) => {
+    server.dev = dev;
+    server.overview = { ...healthy(), dev, devHost: { screen: "unlocked", fan: devFan } };
+    await poll();
+  };
+  const home = () => html("unit(studies[0],1)");
+  const settings = () => html("studies[0].sel=1,systemSettings(studies[0])");
+
+  await show({ state: "work", os: "t3os" }, fan);
+  for (const view of [home(), settings()]) {
+    ok(/<small class="fanLabel"[^>]*>Fans<\/small><div class="group fanModes"/.test(view), "Fans label before the fan modes: " + view);
+    ok(/data-do="fan\/1\/auto"[^>]*aria-pressed="true"/.test(view), "Auto fan is on: " + view);
+    ok(/data-do="fan\/1\/full"/.test(view) && /data-do="fan\/1\/quiet"/.test(view), "all three fan modes shown");
+    ok(/data-do="lights-off\/1"/.test(view), "Lights off shown in T3OS");
+  }
+  ok(settings().includes("Fan auto · pump 60% · fans 37%"), settings());
+
+  // Pressing a fan mode posts to /api/dev/fan and holds the new mode until the overview catches up.
+  let answer = () => {};
+  server.slow = new Promise<void>((f) => (answer = f));
+  await press("fan/1/full");
+  eq(server.posts.at(-1), "/api/dev/fan");
+  eq(run("studies[0].hosts[1].fan.mode"), "full");
+  await run("loadDevState(studies[0])");
+  eq(run("studies[0].hosts[1].fan.mode"), "full");
+  answer();
+  server.slow = null;
+  await poll();
+  eq(run("studies[0].hosts[1].fan.mode"), "auto");
+
+  // Lights off is a one-shot POST for T3OS.
+  const before = server.posts.length;
+  await press("lights-off/1");
+  eq(server.posts.length, before + 1);
+  eq(server.posts.at(-1), "/api/dev/lights-off");
+
+  // A fail-safe fan status is named plainly.
+  await show({ state: "work", os: "t3os" }, { ...fan, failSafe: true, reason: "missing k10temp sensor" });
+  ok(settings().includes("fail-safe 100%: missing k10temp sensor"), settings());
+
+  // Windows (Performance) has no T3OS fan or lights-off controls.
+  await show({ state: "performance", os: "windows" }, fan);
+  for (const view of [home(), settings()]) ok(!/data-do="(fan|lights-off)\//.test(view) && !/fanLabel/.test(view), view);
+}
+
 console.log("computers tests passed");

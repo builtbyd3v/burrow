@@ -1,0 +1,19 @@
+# /etc/systemd/system/fan-mode.service
+# Fan modes for the NZXT Kraken Elite 2023 and the NZXT RGB & Fan Controller.
+# Auto (default), Full and Quiet, saved in /var/lib/fan-mode/mode. Any stop or
+# crash sets every channel to 100% (ExecStopPost), and a start begins at 100%.
+[Unit]
+Description=Burrow fan modes (Auto, Full, Quiet)
+After=systemd-modules-load.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/fan-mode fail-safe
+ExecStart=/usr/local/bin/fan-mode daemon
+ExecStopPost=/usr/local/bin/fan-mode fail-safe
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

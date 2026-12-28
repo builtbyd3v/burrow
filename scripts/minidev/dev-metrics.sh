@@ -69,6 +69,7 @@ ps -eo pid=,ppid=,comm= | awk '
     if(copy) out=out ";a file copy"
     print substr(out,2)
   }'
+echo "$(fan-mode status --json 2>/dev/null || true)"
 EOF
 )
 case ${1:-performance} in
@@ -82,6 +83,7 @@ gpu=$(printf '%s\n' "$out" | sed -n '2p')
 sc=$(printf '%s\n' "$out" | sed -n '3p')
 net_line=$(printf '%s\n' "$out" | sed -n '4p')
 running=$(printf '%s\n' "$out" | sed -n '5p')
+fan=$(printf '%s\n' "$out" | sed -n '6p')
 [ -n "${mt:-}" ] && [ -n "${ct:-}" ] || exit 1
 IFS=, read -r gn gt gu gT gutil gpow <<<"${gpu//, /,}"
 net_rx=; net_tx=
@@ -92,7 +94,7 @@ fi
 jq -cn --arg sc "$sc" --argjson mt "$mt" --argjson ma "$ma" --argjson ct "$ct" --argjson cu "$cu" --argjson ca "$ca" --argjson cp "$cp" \
   --arg gn "${gn:-}" --arg gt "${gt:-}" --arg gu "${gu:-}" --arg gT "${gT:-}" \
   --arg gutil "${gutil:-}" --arg gpow "${gpow:-}" --arg nrx "${net_rx:-}" --arg ntx "${net_tx:-}" \
-  --argjson up "${up:-0}" --arg running "$running" '
+  --argjson up "${up:-0}" --arg running "$running" --arg fan "$fan" '
   def num: (gsub("^\\s+|\\s+$"; "") | if test("^-?[0-9]+(\\.[0-9]+)?$") then tonumber else null end);
   {
   host: "dev",
@@ -102,6 +104,7 @@ jq -cn --arg sc "$sc" --argjson mt "$mt" --argjson ma "$ma" --argjson ct "$ct" -
   net: (if ($nrx|num) == null or ($ntx|num) == null then null else {rxBytes: ($nrx|num), txBytes: ($ntx|num)} end),
   uptimeSec: $up,
   running: ($running | split(";") | map(select(. != ""))),
+  fan: ($fan | if . == "" then null else (fromjson? // null) end),
   screen: (if $sc == "" then null else $sc end),
   cloudflaredActive: false,
   tailscaleCertExpiry: null,

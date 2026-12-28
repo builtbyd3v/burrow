@@ -21,6 +21,20 @@ export type AppDetail = {
 
 export type ScreenState = "locked" | "unlocked" | "starting";
 
+// T3OS fan modes on Dev (fan-mode status --json). failSafe means 100% because of a sensor or write problem.
+export type FanMode = "auto" | "full" | "quiet";
+export type FanStatus = {
+  mode: FanMode;
+  service: "running" | "stopped";
+  failSafe: boolean;
+  reason: string | null;
+  targetPct: number | null;
+  pumpPct: number | null;
+  fanPct: number | null;
+  sensors: { cpu: number; coolant: number; ram: number; ramDimms?: number[] } | null;
+  updatedAt?: string | null;
+};
+
 export type HostMetrics = {
   ram: { total: number; used: number; available: number };
   diskC: { total: number; used: number; avail: number; pct: number };
@@ -39,6 +53,8 @@ export type HostMetrics = {
   screen?: ScreenState | null;
   // Dev only: agents, builds, file copies and games that a mode switch would end.
   running?: string[];
+  // Dev in T3OS only: fan mode, sensors and speeds from fan-mode status --json.
+  fan?: FanStatus | null;
 };
 
 export type MiniDevState = "work" | "performance";

@@ -12,6 +12,7 @@ $task = 'BurrowCooling'
 $dir = 'C:\ProgramData\Burrow'
 $exe = "$dir\liquid\Scripts\liquidctl.exe"
 $log = "$dir\cooling.log"
+$env:PYTHONIOENCODING = 'utf-8' # as SYSTEM there is no console, and liquidctl fails on its own tree characters
 
 function Write-Log($m) {
   New-Item -ItemType Directory -Force $dir | Out-Null
@@ -32,7 +33,10 @@ function Set-Full {
   if (-not (Invoke-Liquid @hub initialize)) { return $false }
   if (-not (Invoke-Liquid @hub set fan1 speed 100)) { return $false }
   if (-not (Invoke-Liquid @hub set fan2 speed 100)) { return $false }
-  Start-Sleep -Seconds 4 # the hub ignores the third channel right after the others
+  # The hub ignores the first command for the third channel, so it gets two.
+  Start-Sleep -Seconds 4
+  if (-not (Invoke-Liquid @hub set fan3 speed 100)) { return $false }
+  Start-Sleep -Seconds 4
   Invoke-Liquid @hub set fan3 speed 100
 }
 

@@ -24,7 +24,7 @@ systemctl --user enable burrow-mcp.service >/dev/null
 systemctl --user restart burrow-mcp.service
 for _ in $(seq 15); do
   if curl -fsS -o /dev/null http://127.0.0.1:3041/health; then
-    tailscale serve --bg --https=3040 http://127.0.0.1:3041 >/dev/null
+    (cd /mnt/c && tailscale serve --bg --https=3040 http://127.0.0.1:3041 >/dev/null)
     echo "burrow-mcp is up: http://127.0.0.1:3041/health -> 200, Tailscale https://${MINIDEV_HOST}:3040/mcp"; exit 0
   fi
   sleep 1
